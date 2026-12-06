@@ -15,6 +15,10 @@ Both hands on the home row:
 ```
 Left / Right arrow: shift octave. Mapping uses physical key positions, so it works on non-US layouts too.
 
+## Keyboard notes
+- An **external keyboard is recommended**. Laptop keyboards often can't register more than 3 or 4 keys at once, so chords may drop notes.
+- **Key remappers (AutoHotkey, etc.) can swallow notes.** The app reads raw key presses, so a script that turns a key combination into another key will eat those notes. Example: a script that maps K+J to `I` will block the B4+C5 pair. Pause the script while you play, or limit it to the built-in keyboard. `I` itself plays nothing in this layout, so you don't need to restore it for the app.
+
 ## Modes
 - **Free play**: shows each note you play and the interval from the previous one.
 - **Lesson: C major scale**: play the green key; wrong notes flash red with a hint, progress bar, accuracy and time at the end.
