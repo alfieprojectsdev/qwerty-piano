@@ -18,6 +18,21 @@ Left / Right arrow: shift octave. Mapping uses physical key positions, so it wor
 - **Free play**: shows each note you play and the interval from the previous one.
 - **Lesson: C major scale**: play the green key; wrong notes flash red with a hint, progress bar, accuracy and time at the end.
 
+## Scaffolding levels
+| Level | Shows |
+|---|---|
+| 1 Guided | QWERTY keyboard picture, piano with key labels, green target key, note names + key letters under the staff, step hints |
+| 2 Assisted | piano with labels and target, note names under the staff |
+| 3 Reading | staff + unlabelled piano; wrong-note feedback no longer names the answer |
+| 4 Notation only | staff only |
+
+Each lesson remembers its level. Finishing a run at >= 90% accuracy drops one layer of aids; under 70% brings one back (thresholds are a first guess). The dropdown overrides it for the current run. Enter restarts a lesson.
+
+## Practice data
+Stored in `%APPDATA%\QwertyPiano` (Windows):
+- `attempts.jsonl`: one line per key press in a lesson (time, lesson, level, step, target, played, correct, ms since previous press). Raw material for analytics and spaced repetition.
+- `progress.json`: per-lesson level, runs, best/last accuracy, last practice time.
+
 ## Stack
 Rust + [egui/eframe](https://github.com/emilk/egui) (UI) + [cpal](https://github.com/RustAudio/cpal) (audio, WASAPI on Windows). Synth is additive (8 inharmonic partials, per-partial decay) rendered directly in the audio callback; requests a 256-frame buffer (~5 ms @ 48 kHz) and falls back to the device default. The status bar shows the buffer size actually in use.
 

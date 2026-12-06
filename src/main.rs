@@ -3,6 +3,9 @@
 mod audio;
 mod keymap;
 mod lesson;
+mod notation;
+mod progress;
+mod qwerty_view;
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -12,6 +15,8 @@ use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke
 use audio::{Audio, NoteEvent};
 use keymap::{is_black, labels_for, note_name, offset_for, DEFAULT_BASE, MAX_BASE, MIN_BASE, SPAN};
 use lesson::{Lesson, Outcome, C_MAJOR_SCALE};
+use notation::{State, StaffNote};
+use progress::{now_ms, Attempt, Store};
 
 const FLASH: Duration = Duration::from_millis(350);
 
@@ -32,7 +37,39 @@ struct App {
     feedback: String,
     flashes: Vec<(u8, Color32, Instant)>,
     last_notes: Vec<u8>,
-    show_labels: bool,
+    /// free-play history for the staff
+    history: Vec<u8>,
+    /// scaffolding level 1..=4 (see `Aids`)
+    free_level: u8,
+    /// level used for the current lesson run (fixed for the whole run)
+    run_level: u8,
+    last_press: Option<Instant>,
+    last_wrong: Option<(u8, Instant)>,
+    store: Store,
+}
+
+/// What each scaffolding level shows. Aids are removed one layer at a time
+/// as the learner masters a lesson.
+struct Aids {
+    qwerty: bool,
+    piano: bool,
+    piano_labels: bool,
+    target_on_keys: bool,
+    staff_names: bool,
+    staff_keys: bool,
+}
+
+pub const LEVEL_NAMES: [&str; 4] = ["1 Guided", "2 Assisted", "3 Reading", "4 Notation only"];
+
+fn aids(level: u8) -> Aids {
+    Aids {
+        qwerty: level <= 1,
+        piano: level <= 3,
+        piano_labels: level <= 2,
+        target_on_keys: level <= 2,
+        staff_names: level <= 2,
+        staff_keys: level <= 1,
+    }
 }
 
 impl App {
@@ -46,7 +83,12 @@ impl App {
             feedback: String::new(),
             flashes: Vec::new(),
             last_notes: Vec::new(),
-            show_labels: true,
+            history: Vec::new(),
+            free_level: 1,
+            run_level: 1,
+            last_press: None,
+            last_wrong: None,
+            store: Store::open(progress::data_dir()),
         }
     }
 
@@ -63,23 +105,57 @@ impl App {
         if self.last_notes.len() > 2 {
             self.last_notes.remove(0);
         }
+        self.history.push(note);
+        if self.history.len() > 64 {
+            self.history.remove(0);
+        }
         if self.mode == Mode::Lesson {
             let now = Instant::now();
+            let step = self.lesson.step;
+            let target = self.lesson.target();
+            let dt_ms = self.last_press.map(|t| now.duration_since(t).as_millis() as u64);
+            self.last_press = Some(now);
+            if let Some(t) = target {
+                let a = Attempt {
+                    ts_ms: now_ms(),
+                    session: self.store.session,
+                    lesson: self.lesson.def.title.to_string(),
+                    level: self.run_level,
+                    step,
+                    target: t,
+                    played: note,
+                    correct: t == note,
+                    dt_ms,
+                };
+                self.store.log(&a);
+            }
             match self.lesson.play(note) {
                 Outcome::Correct => {
+                    self.last_wrong = None;
                     self.flashes.push((note, GOOD, now));
                     self.feedback = format!("Correct: {}", note_name(note));
                 }
                 Outcome::Finished => {
                     self.flashes.push((note, GOOD, now));
+                    self.last_wrong = None;
                     let secs = self.lesson.elapsed().map(|d| d.as_secs_f32()).unwrap_or(0.0);
+                    let acc = self.lesson.accuracy();
+                    let (old, new) = self.store.progress.finish_run(self.lesson.def.title, acc);
+                    self.store.save_progress();
+                    let lvl = if new > old {
+                        format!("Mastery up: next run uses fewer aids ({}).", LEVEL_NAMES[new as usize - 1])
+                    } else if new < old {
+                        format!("Next run brings back some aids ({}).", LEVEL_NAMES[new as usize - 1])
+                    } else {
+                        format!("Staying at {} (need {:.0}% to move on).", LEVEL_NAMES[new as usize - 1], progress::LEVEL_UP_AT)
+                    };
                     self.feedback = format!(
-                        "Done! Finished in {secs:.1}s, accuracy {:.0}% ({} mistake(s)). Press Restart to go again.",
-                        self.lesson.accuracy(),
+                        "Done! Finished in {secs:.1}s, accuracy {acc:.0}% ({} mistake(s)). {lvl} Press Enter to go again.",
                         self.lesson.mistakes
                     );
                 }
                 Outcome::Wrong { expected } => {
+                    self.last_wrong = Some((note, now));
                     self.flashes.push((note, BAD, now));
                     let hint = if expected > note { "higher" } else { "lower" };
                     self.feedback = format!(
@@ -117,6 +193,7 @@ impl App {
                 match (k, pressed) {
                     (Key::ArrowLeft, true) => self.shift_octave(-1),
                     (Key::ArrowRight, true) => self.shift_octave(1),
+                    (Key::Enter, true) if !repeat && self.mode == Mode::Lesson => self.start_lesson(),
                     (_, true) if !repeat && !self.held.contains_key(&k) => {
                         if let Some(o) = offset_for(k) {
                             self.note_on(k, self.base + o);
@@ -142,8 +219,11 @@ impl App {
         self.release_all();
         self.mode = Mode::Lesson;
         self.lesson = Lesson::new(&C_MAJOR_SCALE);
+        self.run_level = self.store.progress.level(self.lesson.def.title);
         self.base = DEFAULT_BASE;
         self.feedback = String::new();
+        self.last_press = None;
+        self.last_wrong = None;
     }
 }
 
@@ -169,44 +249,72 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
 
+        let level = if self.mode == Mode::Lesson { self.run_level } else { self.free_level };
+        let aid = aids(level);
+
         egui::Panel::top("top").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("QWERTY Piano");
                 ui.separator();
-                ui.selectable_value(&mut self.mode, Mode::FreePlay, "Free play");
+                if ui.selectable_label(self.mode == Mode::FreePlay, "Free play").clicked() {
+                    self.release_all();
+                    self.mode = Mode::FreePlay;
+                }
                 if ui.selectable_label(self.mode == Mode::Lesson, "Lesson: C major scale").clicked() {
                     self.start_lesson();
                 }
                 ui.separator();
-                ui.checkbox(&mut self.show_labels, "Show key labels");
+                ui.label("Aids:");
+                if self.mode == Mode::Lesson {
+                    // lesson level comes from mastery; allow manual override for this run
+                    egui::ComboBox::from_id_salt("lvl")
+                        .selected_text(LEVEL_NAMES[self.run_level as usize - 1])
+                        .show_ui(ui, |ui| {
+                            for l in 1..=4u8 {
+                                ui.selectable_value(&mut self.run_level, l, LEVEL_NAMES[l as usize - 1]);
+                            }
+                        });
+                    ui.label("(set by your mastery)").on_hover_text(
+                        "Finish a run at 90%+ accuracy to drop one layer of visual aids; under 70% brings one back.",
+                    );
+                } else {
+                    egui::ComboBox::from_id_salt("lvl")
+                        .selected_text(LEVEL_NAMES[self.free_level as usize - 1])
+                        .show_ui(ui, |ui| {
+                            for l in 1..=4u8 {
+                                ui.selectable_value(&mut self.free_level, l, LEVEL_NAMES[l as usize - 1]);
+                            }
+                        });
+                }
             });
         });
 
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| match &self.audio {
-                Ok(a) => {
-                    let ms = a.info.buffer_ms();
-                    ui.label(format!(
-                        "Audio: {} · {} Hz · buffer {}",
-                        a.info.device,
-                        a.info.sample_rate,
-                        if ms > 0.0 { format!("{ms:.1} ms") } else { "starting…".into() }
-                    ));
+            ui.horizontal(|ui| {
+                match &self.audio {
+                    Ok(a) => {
+                        let ms = a.info.buffer_ms();
+                        ui.label(format!(
+                            "Audio: {} · {} Hz · buffer {}",
+                            a.info.device,
+                            a.info.sample_rate,
+                            if ms > 0.0 { format!("{ms:.1} ms") } else { "starting…".into() }
+                        ));
+                    }
+                    Err(e) => {
+                        ui.colored_label(BAD, format!("Audio unavailable: {e}"));
+                    }
                 }
-                Err(e) => {
-                    ui.colored_label(BAD, format!("Audio unavailable: {e}"));
-                }
+                ui.separator();
+                ui.label(format!("Practice data: {}", self.store.dir().display()));
             });
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(format!(
-                    "Octave: Z = {}   (Left / Right arrow keys shift octave)",
-                    note_name(self.base)
-                ));
+                ui.label(format!("Octave: Z = {}   (Left / Right arrow keys shift octave)", note_name(self.base)));
                 ui.separator();
-                match self.last_notes.as_slice() {
+                match if level <= 2 { self.last_notes.as_slice() } else { &[] } {
                     [a, b] => ui.label(format!(
                         "Last: {}  ·  {} to {}: {}",
                         note_name(*b),
@@ -215,66 +323,122 @@ impl eframe::App for App {
                         keymap::interval_name(*a, *b)
                     )),
                     [a] => ui.label(format!("Last: {}", note_name(*a))),
-                    _ => ui.label("Play something: bottom row Z X C V B N M is C D E F G A B"),
+                    _ if level <= 2 => ui.label("Play something: bottom row Z X C V B N M is C D E F G A B"),
+                    _ => ui.label(""),
                 };
             });
-            ui.add_space(8.0);
+            ui.add_space(6.0);
+
+            let mut staff: Vec<StaffNote> = Vec::new();
+            let cols = notation::columns_for(ui.available_width());
+            let caption = |n: u8, base: u8| -> String {
+                let mut c = String::new();
+                if aid.staff_names {
+                    c.push_str(&note_name(n));
+                }
+                if aid.staff_keys && n >= base && n <= base + SPAN {
+                    if let Some(k) = labels_for(n - base).first() {
+                        c.push_str(&format!(" [{k}]"));
+                    }
+                }
+                c
+            };
 
             if self.mode == Mode::Lesson {
+                let p = self.store.progress.lessons.get(self.lesson.def.title).cloned();
                 ui.group(|ui| {
-                    ui.strong(self.lesson.def.title);
-                    ui.label(self.lesson.def.intro);
-                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.strong(self.lesson.def.title);
+                        if let Some(p) = p {
+                            ui.weak(format!(
+                                "runs {} · best {:.0}% · last {:.0}%",
+                                p.runs, p.best_accuracy, p.last_accuracy
+                            ));
+                        }
+                    });
+                    if level <= 2 {
+                        ui.label(self.lesson.def.intro);
+                    }
                     let total = self.lesson.def.notes.len();
                     ui.add(
                         egui::ProgressBar::new(self.lesson.step as f32 / total as f32)
                             .text(format!("{}/{}", self.lesson.step, total)),
                     );
-                    // the whole sequence, with the current one highlighted
-                    ui.horizontal_wrapped(|ui| {
-                        for (i, n) in self.lesson.def.notes.iter().enumerate() {
-                            let txt = egui::RichText::new(note_name(*n)).monospace();
-                            let txt = if i < self.lesson.step {
-                                txt.color(GOOD)
-                            } else if i == self.lesson.step {
-                                txt.strong().background_color(TARGET).color(Color32::BLACK)
-                            } else {
-                                txt.weak()
-                            };
-                            ui.label(txt);
-                        }
-                    });
-                    if !self.lesson.is_done() {
+                    if !self.lesson.is_done() && level <= 2 {
                         ui.label(self.lesson.step_hint());
-                        if let Some(t) = self.lesson.target() {
-                            if t < self.base || t > self.base + SPAN {
-                                ui.colored_label(BAD, "Target is off the visible keyboard: shift octave with the Left / Right arrow keys");
-                            }
+                    }
+                    if let Some(t) = self.lesson.target() {
+                        if t < self.base || t > self.base + SPAN {
+                            ui.colored_label(BAD, "Target is off the keyboard: shift octave with the Left / Right arrow keys");
                         }
                     }
                     let col = if self.feedback.starts_with("Not quite") { BAD } else { GOOD };
-                    ui.colored_label(col, &self.feedback);
-                    if ui.button("Restart").clicked() {
-                        self.start_lesson();
-                    }
+                    let fb = if level >= 3 && self.feedback.starts_with("Not quite") {
+                        // at higher levels don't name the answer, just say it was wrong
+                        "Not quite: read the highlighted note again.".to_string()
+                    } else {
+                        self.feedback.clone()
+                    };
+                    ui.horizontal(|ui| {
+                        if ui.button("Restart (Enter)").clicked() {
+                            self.start_lesson();
+                        }
+                        ui.colored_label(col, fb);
+                    });
                 });
+                ui.add_space(6.0);
+
+                // staff window: keep the current note near the left
+                let notes = self.lesson.def.notes;
+                let start = self.lesson.step.saturating_sub(2).min(notes.len().saturating_sub(cols));
+                for (col, i) in (start..notes.len()).take(cols).enumerate() {
+                    let state = if i < self.lesson.step {
+                        State::Done
+                    } else if i == self.lesson.step {
+                        State::Current
+                    } else {
+                        State::Upcoming
+                    };
+                    staff.push(StaffNote { midi: notes[i], state, caption: caption(notes[i], self.base), col });
+                    if i == self.lesson.step {
+                        if let Some((w, t)) = self.last_wrong {
+                            if t.elapsed() < Duration::from_millis(1200) {
+                                staff.push(StaffNote { midi: w, state: State::Wrong, caption: String::new(), col });
+                                ctx.request_repaint_after(Duration::from_millis(100));
+                            }
+                        }
+                    }
+                }
+            } else {
+                let start = self.history.len().saturating_sub(cols);
+                for (col, n) in self.history[start..].iter().enumerate() {
+                    staff.push(StaffNote { midi: *n, state: State::Played, caption: caption(*n, self.base), col });
+                }
+            }
+            notation::draw(ui, &staff, true);
+            ui.add_space(8.0);
+
+            let target = if self.mode == Mode::Lesson && aid.target_on_keys { self.lesson.target() } else { None };
+            if aid.qwerty {
+                let held_keys: HashSet<Key> = self.held.keys().copied().collect();
+                qwerty_view::draw(ui, self.base, &held_keys, target, HELD, TARGET);
                 ui.add_space(8.0);
             }
-
-            let target = if self.mode == Mode::Lesson { self.lesson.target() } else { None };
-            draw_keyboard(ui, self, target);
+            if aid.piano {
+                draw_keyboard(ui, self, target, aid.piano_labels);
+            }
         });
     }
 }
 
-fn draw_keyboard(ui: &mut egui::Ui, app: &App, target: Option<u8>) {
+fn draw_keyboard(ui: &mut egui::Ui, app: &App, target: Option<u8>, show_labels: bool) {
     let held: HashSet<u8> = app.held.values().copied().collect();
     let lo = app.base;
     let hi = app.base + SPAN;
     let whites: Vec<u8> = (lo..=hi).filter(|n| !is_black(*n)).collect();
     let avail = ui.available_size();
     let ww = (avail.x / whites.len() as f32).min(60.0);
-    let wh = (avail.y - 10.0).clamp(120.0, ww * 4.5);
+    let wh = (avail.y - 10.0).clamp(110.0, ww * 4.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ww * whites.len() as f32, wh), Sense::hover());
     let p = ui.painter_at(rect);
     let now = Instant::now();
@@ -296,7 +460,7 @@ fn draw_keyboard(ui: &mut egui::Ui, app: &App, target: Option<u8>) {
     };
     let label = |n: u8, pos: Pos2, color: Color32| {
         let mut y = pos.y;
-        if app.show_labels {
+        if show_labels {
             for l in labels_for(n - lo) {
                 p.text(Pos2::new(pos.x, y), Align2::CENTER_BOTTOM, l, FontId::proportional(15.0), color);
                 y -= 17.0;
@@ -334,8 +498,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("QWERTY Piano")
-            .with_inner_size([1100.0, 560.0])
-            .with_min_inner_size([700.0, 400.0]),
+            .with_inner_size([1100.0, 820.0])
+            .with_min_inner_size([800.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native("QWERTY Piano", options, Box::new(|_cc| Ok(Box::new(App::new()))))

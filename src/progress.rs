@@ -1,0 +1,172 @@
+//! Practice data: an append-only attempt log (raw material for analytics and
+//! spaced repetition) plus a small per-lesson progress file that drives the
+//! scaffolding level.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufWriter, Write};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// %APPDATA%\QwertyPiano on Windows, ~/.local/share/qwerty-piano elsewhere.
+pub fn data_dir() -> PathBuf {
+    if let Some(a) = std::env::var_os("APPDATA") {
+        return PathBuf::from(a).join("QwertyPiano");
+    }
+    if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
+        return PathBuf::from(x).join("qwerty-piano");
+    }
+    std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".local/share/qwerty-piano"))
+        .unwrap_or_else(|| PathBuf::from("qwerty-piano-data"))
+}
+
+/// One key press during a lesson.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Attempt {
+    pub ts_ms: u64,
+    pub session: u64,
+    pub lesson: String,
+    pub level: u8,
+    pub step: usize,
+    pub target: u8,
+    pub played: u8,
+    pub correct: bool,
+    /// time since the previous key press in this run (reaction / fluency)
+    pub dt_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct LessonProgress {
+    pub level: u8,
+    pub runs: u32,
+    pub best_accuracy: f32,
+    pub last_accuracy: f32,
+    pub last_run_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Default)]
+pub struct Progress {
+    pub lessons: BTreeMap<String, LessonProgress>,
+}
+
+/// Mastery rule (a first guess, tune with real data):
+/// finish at >= 90% accuracy -> drop one layer of visual aids;
+/// below 70% -> bring one back.
+pub const LEVEL_UP_AT: f32 = 90.0;
+pub const LEVEL_DOWN_BELOW: f32 = 70.0;
+
+impl Progress {
+    pub fn level(&self, lesson: &str) -> u8 {
+        self.lessons.get(lesson).map(|p| p.level).unwrap_or(1).clamp(1, 4)
+    }
+
+    /// Record a finished run; returns (old level, new level).
+    pub fn finish_run(&mut self, lesson: &str, accuracy: f32) -> (u8, u8) {
+        let p = self.lessons.entry(lesson.to_string()).or_insert(LessonProgress { level: 1, ..Default::default() });
+        let old = p.level.clamp(1, 4);
+        p.runs += 1;
+        p.last_accuracy = accuracy;
+        p.best_accuracy = p.best_accuracy.max(accuracy);
+        p.last_run_ms = now_ms();
+        p.level = if accuracy >= LEVEL_UP_AT {
+            (old + 1).min(4)
+        } else if accuracy < LEVEL_DOWN_BELOW {
+            old.saturating_sub(1).max(1)
+        } else {
+            old
+        };
+        (old, p.level)
+    }
+}
+
+pub struct Store {
+    dir: PathBuf,
+    log: Option<BufWriter<File>>,
+    pub progress: Progress,
+    pub session: u64,
+}
+
+impl Store {
+    pub fn open(dir: PathBuf) -> Store {
+        let _ = fs::create_dir_all(&dir);
+        let progress = fs::read_to_string(dir.join("progress.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("attempts.jsonl"))
+            .ok()
+            .map(BufWriter::new);
+        Store { dir, log, progress, session: now_ms() }
+    }
+
+    pub fn log(&mut self, a: &Attempt) {
+        if let Some(w) = self.log.as_mut() {
+            if let Ok(line) = serde_json::to_string(a) {
+                let _ = writeln!(w, "{line}");
+                let _ = w.flush();
+            }
+        }
+    }
+
+    pub fn save_progress(&self) {
+        if let Ok(s) = serde_json::to_string_pretty(&self.progress) {
+            let tmp = self.dir.join("progress.json.tmp");
+            if fs::write(&tmp, s).is_ok() {
+                let _ = fs::rename(tmp, self.dir.join("progress.json"));
+            }
+        }
+    }
+
+    pub fn dir(&self) -> &PathBuf {
+        &self.dir
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels_move_with_accuracy() {
+        let mut p = Progress::default();
+        assert_eq!(p.level("x"), 1);
+        assert_eq!(p.finish_run("x", 95.0), (1, 2));
+        assert_eq!(p.finish_run("x", 80.0), (2, 2));
+        assert_eq!(p.finish_run("x", 50.0), (2, 1));
+        assert_eq!(p.finish_run("x", 50.0), (1, 1));
+        for _ in 0..10 {
+            p.finish_run("x", 100.0);
+        }
+        assert_eq!(p.level("x"), 4);
+        assert_eq!(p.lessons["x"].runs, 14);
+    }
+
+    #[test]
+    fn store_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("qp-test-{}", now_ms()));
+        {
+            let mut s = Store::open(dir.clone());
+            s.log(&Attempt {
+                ts_ms: 1, session: 1, lesson: "L".into(), level: 1, step: 0,
+                target: 60, played: 62, correct: false, dt_ms: None,
+            });
+            s.progress.finish_run("L", 100.0);
+            s.save_progress();
+        }
+        let s = Store::open(dir.clone());
+        assert_eq!(s.progress.level("L"), 2);
+        let log = fs::read_to_string(dir.join("attempts.jsonl")).unwrap();
+        let a: Attempt = serde_json::from_str(log.lines().next().unwrap()).unwrap();
+        assert_eq!(a.played, 62);
+        let _ = fs::remove_dir_all(dir);
+    }
+}
