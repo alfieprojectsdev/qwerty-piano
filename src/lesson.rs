@@ -14,7 +14,7 @@ pub const C_MAJOR_SCALE: LessonDef = LessonDef {
     intro: "A major scale follows the step pattern W-W-H-W-W-W-H \
             (W = whole step = 2 semitones, H = half step = 1 semitone). \
             C major uses only white keys, so it's the easiest place to start. \
-            Play the green key each time. On the bottom row this is Z X C V B N M , and back.",
+            Play the green key each time. On the home row this is A S D F G H J K and back: left hand plays C-F, right hand G-C.",
     notes: &[60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60],
 };
 

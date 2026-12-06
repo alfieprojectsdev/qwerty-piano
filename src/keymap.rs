@@ -1,68 +1,49 @@
-//! QWERTY -> piano mapping (the common "tracker/DAW" layout).
+//! QWERTY -> piano mapping: both hands on the home row.
 //!
-//! Bottom letter row = white keys starting at the base C; the row above it
-//! holds the black keys. The Q row repeats the pattern one octave higher,
-//! with the number row as its black keys.
+//! The home row is the white keys from the base C; the row above holds the
+//! black keys, sitting between the white keys they belong to. R and I have no
+//! black key (there is none between E-F or B-C), so they stay silent.
 //!
-//!   S D   G H J   L ;             2 3   5 6 7   9 0   =
-//!  Z X C V B N M , . /           Q W E R T Y U I O P [ ]
+//!    W E   T Y U   O P
+//!   A S D F G H J K L ; '
+//!   C D E F G A B C D E F
+//!   left hand: A-F (C-F)   right hand: G-' (G-F, an octave up)
 
 use eframe::egui::Key;
 
 /// (physical key, semitones above the base C, label shown on screen)
 pub const KEYMAP: &[(Key, u8, &str)] = &[
-    // lower octave
-    (Key::Z, 0, "Z"),
-    (Key::S, 1, "S"),
-    (Key::X, 2, "X"),
-    (Key::D, 3, "D"),
-    (Key::C, 4, "C"),
-    (Key::V, 5, "V"),
-    (Key::G, 6, "G"),
-    (Key::B, 7, "B"),
-    (Key::H, 8, "H"),
-    (Key::N, 9, "N"),
-    (Key::J, 10, "J"),
-    (Key::M, 11, "M"),
-    (Key::Comma, 12, ","),
-    (Key::L, 13, "L"),
-    (Key::Period, 14, "."),
-    (Key::Semicolon, 15, ";"),
-    (Key::Slash, 16, "/"),
-    // upper octave
-    (Key::Q, 12, "Q"),
-    (Key::Num2, 13, "2"),
-    (Key::W, 14, "W"),
-    (Key::Num3, 15, "3"),
-    (Key::E, 16, "E"),
-    (Key::R, 17, "R"),
-    (Key::Num5, 18, "5"),
-    (Key::T, 19, "T"),
-    (Key::Num6, 20, "6"),
-    (Key::Y, 21, "Y"),
-    (Key::Num7, 22, "7"),
-    (Key::U, 23, "U"),
-    (Key::I, 24, "I"),
-    (Key::Num9, 25, "9"),
-    (Key::O, 26, "O"),
-    (Key::Num0, 27, "0"),
-    (Key::P, 28, "P"),
-    (Key::OpenBracket, 29, "["),
-    (Key::Equals, 30, "="),
-    (Key::CloseBracket, 31, "]"),
+    (Key::A, 0, "A"),
+    (Key::W, 1, "W"),
+    (Key::S, 2, "S"),
+    (Key::E, 3, "E"),
+    (Key::D, 4, "D"),
+    (Key::F, 5, "F"),
+    (Key::T, 6, "T"),
+    (Key::G, 7, "G"),
+    (Key::Y, 8, "Y"),
+    (Key::H, 9, "H"),
+    (Key::U, 10, "U"),
+    (Key::J, 11, "J"),
+    (Key::K, 12, "K"),
+    (Key::O, 13, "O"),
+    (Key::L, 14, "L"),
+    (Key::P, 15, "P"),
+    (Key::Semicolon, 16, ";"),
+    (Key::Quote, 17, "'"),
 ];
 
 /// Highest offset reachable, i.e. the visible range is base..=base+SPAN.
-pub const SPAN: u8 = 31;
+pub const SPAN: u8 = 17;
 pub const MIN_BASE: u8 = 24; // C1
 pub const MAX_BASE: u8 = 84; // C6
-pub const DEFAULT_BASE: u8 = 60; // C4 (middle C) on Z
+pub const DEFAULT_BASE: u8 = 60; // C4 (middle C) on A
 
 pub fn offset_for(key: Key) -> Option<u8> {
     KEYMAP.iter().find(|(k, _, _)| *k == key).map(|(_, o, _)| *o)
 }
 
-/// Labels of the keys that play the given offset ("," and "Q" both give C5).
+/// Labels of the keys that play the given offset.
 pub fn labels_for(offset: u8) -> Vec<&'static str> {
     KEYMAP.iter().filter(|(_, o, _)| *o == offset).map(|(_, _, l)| *l).collect()
 }
@@ -111,15 +92,16 @@ mod tests {
         // white/black pattern of each offset must match the row it sits in
         for (k, o, _) in KEYMAP {
             let black = is_black(*o);
-            let black_row = matches!(
-                k,
-                Key::S | Key::D | Key::G | Key::H | Key::J | Key::L | Key::Semicolon
-                    | Key::Num2 | Key::Num3 | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num9
-                    | Key::Num0 | Key::Equals
-            );
+            let black_row = matches!(k, Key::W | Key::E | Key::T | Key::Y | Key::U | Key::O | Key::P);
             assert_eq!(black, black_row, "{k:?} -> {o}");
             assert!(*o <= SPAN);
         }
+        // each white key is on the home row, in order
+        let home = [Key::A, Key::S, Key::D, Key::F, Key::G, Key::H, Key::J, Key::K, Key::L, Key::Semicolon, Key::Quote];
+        let whites: Vec<u8> = home.iter().map(|k| offset_for(*k).unwrap()).collect();
+        assert_eq!(whites, vec![0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17]);
+        assert_eq!(offset_for(Key::R), None);
+        assert_eq!(offset_for(Key::I), None);
         // every semitone in range is playable
         for o in 0..=SPAN {
             assert!(!labels_for(o).is_empty(), "offset {o} unmapped");

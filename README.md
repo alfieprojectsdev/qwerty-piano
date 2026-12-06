@@ -6,11 +6,12 @@ Learn piano and music theory with nothing but a computer keyboard and earphones.
 Double-click `qwerty-piano.exe`. No installer. Windows SmartScreen may warn because the exe is unsigned: *More info → Run anyway*.
 
 ## Keys
+Both hands on the home row:
 ```
-  S D   G H J   L ;          2 3   5 6 7   9 0   =      <- black keys
- Z X C V B N M , . /        Q W E R T Y U I O P [ ]    <- white keys
- C D E F G A B C D E        C D E F G A B C D E F G
- (base octave, C4 default)  (one octave up)
+   W E   T Y U   O P        <- black keys (R and I are silent: no black key there)
+  A S D F G H J K L ; '     <- white keys
+  C D E F G A B C D E F     (C4 to F5 by default)
+  left hand A-F, right hand G-'
 ```
 Left / Right arrow: shift octave. Mapping uses physical key positions, so it works on non-US layouts too.
 

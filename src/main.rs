@@ -312,7 +312,7 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(format!("Octave: Z = {}   (Left / Right arrow keys shift octave)", note_name(self.base)));
+                ui.label(format!("Octave: A = {}   (Left / Right arrow keys shift octave)", note_name(self.base)));
                 ui.separator();
                 match if level <= 2 { self.last_notes.as_slice() } else { &[] } {
                     [a, b] => ui.label(format!(
@@ -323,7 +323,7 @@ impl eframe::App for App {
                         keymap::interval_name(*a, *b)
                     )),
                     [a] => ui.label(format!("Last: {}", note_name(*a))),
-                    _ if level <= 2 => ui.label("Play something: bottom row Z X C V B N M is C D E F G A B"),
+                    _ if level <= 2 => ui.label("Play something: home row A S D F G H J K is C D E F G A B C"),
                     _ => ui.label(""),
                 };
             });
