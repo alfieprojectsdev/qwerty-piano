@@ -1,10 +1,15 @@
 //! Audio engine: a small polyphonic additive "piano-ish" synth driven by
 //! note events sent over a channel, rendered inside the cpal callback.
+//!
+//! `Output` owns the stream and follows the system's default output device:
+//! when Windows switches it (earphones plugged in, Bluetooth connects or
+//! drops), the old stream is dropped and a new one opened on the new device.
 
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedBufferSize};
@@ -14,7 +19,14 @@ pub enum NoteEvent {
     On(u8),
     Off(u8),
     AllOff,
+    /// Play `count` metronome clicks, `every` apart, starting with the next
+    /// buffer. The time each click is written is sent back on `Audio::beats`.
+    Clicks { count: u32, every: Duration },
+    StopClicks,
 }
+
+/// Called from the audio thread to wake the UI (e.g. `egui::Context::request_repaint`).
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 const MAX_VOICES: usize = 24;
 const HARMONICS: usize = 8;
@@ -101,15 +113,48 @@ impl Voice {
     }
 }
 
+/// Metronome state for the delay check.
+struct Clicks {
+    /// sample index (since the synth started) of the next click
+    next_at: u64,
+    every: u64,
+    left: u32,
+}
+
+/// A short, bright tick, distinct from the piano sound.
+const CLICK_HZ: f32 = 1760.0;
+const CLICK_DECAY_S: f32 = 0.012;
+const CLICK_LEN_S: f32 = 0.06;
+
 pub struct Synth {
     sr: f32,
     voices: Vec<Voice>,
     rx: Receiver<NoteEvent>,
+    /// samples rendered so far
+    clock: u64,
+    clicks: Option<Clicks>,
+    /// samples into the click that is sounding now
+    click_pos: Option<u32>,
+    beats: Option<Sender<Instant>>,
 }
 
 impl Synth {
     pub fn new(sr: f32, rx: Receiver<NoteEvent>) -> Self {
-        Synth { sr, voices: Vec::with_capacity(MAX_VOICES), rx }
+        Synth {
+            sr,
+            voices: Vec::with_capacity(MAX_VOICES),
+            rx,
+            clock: 0,
+            clicks: None,
+            click_pos: None,
+            beats: None,
+        }
+    }
+
+    /// Where to report the time of each metronome click.
+    pub fn with_beats(mut self, tx: Sender<Instant>) -> Self {
+        self.beats = Some(tx);
+        self
     }
 
     fn handle(&mut self, ev: NoteEvent) {
@@ -137,21 +182,57 @@ impl Synth {
                     v.released = true;
                 }
             }
+            NoteEvent::Clicks { count, every } => {
+                let every = ((every.as_secs_f64() * self.sr as f64).round() as u64).max(1);
+                self.clicks = (count > 0).then_some(Clicks { next_at: self.clock, every, left: count });
+            }
+            NoteEvent::StopClicks => {
+                self.clicks = None;
+                self.click_pos = None;
+            }
         }
     }
 
     /// Render one mono sample per element of `out`.
+    #[cfg(test)]
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_at(out, Instant::now());
+    }
+
+    /// Render, with `t0` the moment this buffer was asked for. A click that
+    /// starts `i` samples in is reported as written at `t0 + i / sample rate`.
+    pub fn render_at(&mut self, out: &mut [f32], t0: Instant) {
         while let Ok(ev) = self.rx.try_recv() {
             self.handle(ev);
         }
-        for s in out.iter_mut() {
+        let click_len = (CLICK_LEN_S * self.sr) as u32;
+        for (i, s) in out.iter_mut().enumerate() {
             let mut acc = 0.0;
             for v in self.voices.iter_mut() {
                 acc += v.sample();
             }
+            if let Some(c) = self.clicks.as_mut() {
+                if self.clock >= c.next_at {
+                    self.click_pos = Some(0);
+                    if let Some(tx) = &self.beats {
+                        let _ = tx.send(t0 + Duration::from_secs_f64(i as f64 / self.sr as f64));
+                    }
+                    c.left -= 1;
+                    c.next_at += c.every;
+                    if c.left == 0 {
+                        self.clicks = None;
+                    }
+                }
+            }
+            let mut click = 0.0;
+            if let Some(p) = self.click_pos {
+                let t = p as f32 / self.sr;
+                click = 0.6 * (-t / CLICK_DECAY_S).exp() * (TAU * CLICK_HZ * t).sin();
+                self.click_pos = (p + 1 < click_len).then_some(p + 1);
+            }
             // gentle soft clip so chords don't distort harshly
-            *s = (acc * 0.25).tanh();
+            *s = (acc * 0.25 + click).tanh();
+            self.clock += 1;
         }
         self.voices.retain(|v| !v.finished());
     }
@@ -173,6 +254,12 @@ impl AudioInfo {
 pub struct Audio {
     pub tx: Sender<NoteEvent>,
     pub info: AudioInfo,
+    /// metronome click times, see `NoteEvent::Clicks`
+    pub beats: Receiver<Instant>,
+    /// the system's id for the device, to notice when the default changes
+    id: Option<String>,
+    /// set by the stream's error callback when the stream can't go on
+    broken: Arc<AtomicBool>,
     _stream: cpal::Stream,
 }
 
@@ -181,9 +268,10 @@ impl Audio {
         let _ = self.tx.send(ev);
     }
 
-    pub fn start() -> Result<Audio, String> {
+    pub fn start(waker: Waker) -> Result<Audio, String> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or("no audio output device found")?;
+        let device = host.default_output_device().ok_or(NO_DEVICE)?;
+        let id = device.id().ok().map(|i| i.to_string());
         let name = device
             .description()
             .map(|d| d.name().to_string())
@@ -193,7 +281,10 @@ impl Audio {
         let mut config: StreamConfig = supported.config();
 
         let (tx, rx) = channel();
+        let (beat_tx, beats) = channel();
         let frames = Arc::new(AtomicU32::new(0));
+        let broken = Arc::new(AtomicBool::new(false));
+        let ctx = Ctx { frames, broken: broken.clone(), waker };
 
         // First try a small fixed buffer; fall back to the device default.
         let small = match supported.buffer_size() {
@@ -201,21 +292,107 @@ impl Audio {
             SupportedBufferSize::Unknown => REQUESTED_FRAMES,
         };
         config.buffer_size = BufferSize::Fixed(small);
-        let synth = Synth::new(config.sample_rate as f32, rx);
-        let stream = match build(&device, config.clone(), format, synth, frames.clone()) {
+        let synth = Synth::new(config.sample_rate as f32, rx).with_beats(beat_tx);
+        let stream = match build(&device, config.clone(), format, synth, ctx.clone()) {
             Ok(s) => s,
             Err((_, synth)) => {
                 config.buffer_size = BufferSize::Default;
-                build(&device, config.clone(), format, synth, frames.clone()).map_err(|(e, _)| e)?
+                build(&device, config.clone(), format, synth, ctx.clone()).map_err(|(e, _)| e)?
             }
         };
         stream.play().map_err(|e| e.to_string())?;
         Ok(Audio {
             tx,
-            info: AudioInfo { device: name, sample_rate: config.sample_rate, frames },
+            info: AudioInfo { device: name, sample_rate: config.sample_rate, frames: ctx.frames },
+            beats,
+            id,
+            broken,
             _stream: stream,
         })
     }
+}
+
+const NO_DEVICE: &str = "no audio output device found";
+
+/// The system's current default output device id, if there is one.
+fn default_id() -> Option<String> {
+    cpal::default_host().default_output_device().and_then(|d| d.id().ok()).map(|i| i.to_string())
+}
+
+/// How often to compare the default device with the one in use. Windows
+/// also reports a switch through the stream's error callback, which wakes
+/// the UI at once; this check is the fallback, and retries when there was
+/// no device at all.
+pub const CHECK_EVERY: Duration = Duration::from_secs(1);
+/// Least time between two attempts to reopen the same device.
+const RETRY_EVERY: Duration = Duration::from_secs(1);
+
+/// What changed after `Output::poll` reopened the stream.
+#[derive(Debug, PartialEq)]
+pub enum Change {
+    /// sound now goes to `to` (`from` is None when there was no sound before)
+    Moved { from: Option<String>, to: String },
+    /// sound stopped and no device could be opened
+    Lost(String),
+}
+
+/// The audio stream plus the logic that keeps it on the default device.
+pub struct Output {
+    pub audio: Result<Audio, String>,
+    waker: Waker,
+    last_check: Instant,
+    last_try: Instant,
+}
+
+impl Output {
+    pub fn open(waker: Waker) -> Output {
+        let now = Instant::now();
+        Output { audio: Audio::start(waker.clone()), waker, last_check: now, last_try: now }
+    }
+
+    /// Call every frame, and at least every `CHECK_EVERY`. Reopens the stream
+    /// when the default device changed or the stream broke.
+    pub fn poll(&mut self) -> Option<Change> {
+        let now = Instant::now();
+        let broken = matches!(&self.audio, Ok(a) if a.broken.load(Ordering::Relaxed));
+        let due = now.duration_since(self.last_check) >= CHECK_EVERY;
+        if !broken && !due {
+            return None;
+        }
+        self.last_check = now;
+        let want = default_id();
+        let retry_ok = now.duration_since(self.last_try) >= RETRY_EVERY;
+        let reopen = match &self.audio {
+            // a new default device: switch at once; same device but broken: retry, rate-limited
+            Ok(a) => want != a.id || (broken && retry_ok),
+            Err(_) => want.is_some() && retry_ok,
+        };
+        if !reopen {
+            return None;
+        }
+        let from = self.audio.as_ref().ok().map(|a| a.info.device.clone());
+        // drop the old stream before opening the new one
+        self.audio = Err(NO_DEVICE.into());
+        self.last_try = now;
+        self.audio = Audio::start(self.waker.clone());
+        match &self.audio {
+            Ok(a) if from.as_deref() != Some(a.info.device.as_str()) => {
+                Some(Change::Moved { from, to: a.info.device.clone() })
+            }
+            Ok(_) => None,
+            Err(e) if from.is_some() => Some(Change::Lost(e.clone())),
+            Err(_) => None,
+        }
+    }
+}
+
+/// What the audio callbacks share with the UI.
+#[derive(Clone)]
+struct Ctx {
+    /// frames per callback actually observed
+    frames: Arc<AtomicU32>,
+    broken: Arc<AtomicBool>,
+    waker: Waker,
 }
 
 fn build(
@@ -223,16 +400,16 @@ fn build(
     config: StreamConfig,
     format: SampleFormat,
     synth: Synth,
-    frames: Arc<AtomicU32>,
+    ctx: Ctx,
 ) -> Result<cpal::Stream, (String, Synth)> {
     // The synth must move into the callback, but we need it back if building fails.
     // Wrap it so a failed attempt can return ownership.
     let cell = Arc::new(std::sync::Mutex::new(Some(synth)));
     let res = match format {
-        SampleFormat::F32 => build_typed::<f32>(device, &config, cell.clone(), frames),
-        SampleFormat::I16 => build_typed::<i16>(device, &config, cell.clone(), frames),
-        SampleFormat::U16 => build_typed::<u16>(device, &config, cell.clone(), frames),
-        SampleFormat::I32 => build_typed::<i32>(device, &config, cell.clone(), frames),
+        SampleFormat::F32 => build_typed::<f32>(device, &config, cell.clone(), ctx.clone()),
+        SampleFormat::I16 => build_typed::<i16>(device, &config, cell.clone(), ctx.clone()),
+        SampleFormat::U16 => build_typed::<u16>(device, &config, cell.clone(), ctx.clone()),
+        SampleFormat::I32 => build_typed::<i32>(device, &config, cell.clone(), ctx.clone()),
         other => Err(format!("unsupported sample format {other:?}")),
     };
     res.map_err(|e| {
@@ -245,8 +422,9 @@ fn build_typed<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &StreamConfig,
     cell: Arc<std::sync::Mutex<Option<Synth>>>,
-    frames: Arc<AtomicU32>,
+    ctx: Ctx,
 ) -> Result<cpal::Stream, String> {
+    let Ctx { frames, broken, waker } = ctx;
     let channels = config.channels as usize;
     let mut synth: Option<Synth> = None;
     let mut mono: Vec<f32> = Vec::with_capacity(4096);
@@ -254,6 +432,7 @@ fn build_typed<T: SizedSample + FromSample<f32>>(
         .build_output_stream::<T, _, _>(
             config.clone(),
             move |data: &mut [T], _| {
+                let t0 = Instant::now();
                 // Take the synth out of the shared cell on the first callback only.
                 if synth.is_none() {
                     synth = cell.lock().ok().and_then(|mut c| c.take());
@@ -264,7 +443,7 @@ fn build_typed<T: SizedSample + FromSample<f32>>(
                     mono.resize(n, 0.0);
                 }
                 match synth.as_mut() {
-                    Some(s) => s.render(&mut mono[..n]),
+                    Some(s) => s.render_at(&mut mono[..n], t0),
                     None => mono[..n].fill(0.0),
                 }
                 for (frame, &v) in data.chunks_mut(channels).zip(mono.iter()) {
@@ -273,7 +452,19 @@ fn build_typed<T: SizedSample + FromSample<f32>>(
                     }
                 }
             },
-            |e| eprintln!("audio stream error: {e}"),
+            move |e: cpal::Error| {
+                eprintln!("audio stream error: {e}");
+                match e.kind() {
+                    // a glitch, or no real-time priority: the stream still plays
+                    cpal::ErrorKind::Xrun | cpal::ErrorKind::RealtimeDenied => {}
+                    // anything else (the device went away, Windows switched the
+                    // default device) needs a new stream
+                    _ => {
+                        broken.store(true, Ordering::Relaxed);
+                        waker();
+                    }
+                }
+            },
             None,
         )
         .map_err(|e| e.to_string())
@@ -305,6 +496,47 @@ mod tests {
         }
         assert!(s.voices.is_empty());
         assert!(buf.iter().all(|v| v.abs() < 1e-3));
+    }
+
+    #[test]
+    fn clicks_are_evenly_spaced_and_reported() {
+        let (tx, rx) = channel();
+        let (btx, brx) = channel();
+        let sr = 48_000.0;
+        let mut s = Synth::new(sr, rx).with_beats(btx);
+        tx.send(NoteEvent::Clicks { count: 3, every: Duration::from_millis(100) }).unwrap();
+        let t0 = Instant::now();
+        let mut buf = vec![0.0; 480];
+        let mut peak = 0f32;
+        // 20 buffers of 10 ms = 200 ms, enough for clicks at 0, 100 and 200 ms
+        for k in 0..21 {
+            s.render_at(&mut buf, t0 + Duration::from_millis(10 * k));
+            peak = peak.max(buf.iter().fold(0f32, |m, v| m.max(v.abs())));
+        }
+        let beats: Vec<Instant> = brx.try_iter().collect();
+        assert_eq!(beats.len(), 3);
+        for (i, b) in beats.iter().enumerate() {
+            let ms = b.duration_since(t0).as_secs_f64() * 1000.0;
+            assert!((ms - 100.0 * i as f64).abs() < 0.1, "beat {i} at {ms} ms");
+        }
+        assert!(peak > 0.2, "click too quiet: {peak}");
+        assert!(s.clicks.is_none());
+    }
+
+    #[test]
+    fn stop_clicks_silences_the_metronome() {
+        let (tx, rx) = channel();
+        let (btx, brx) = channel();
+        let mut s = Synth::new(48_000.0, rx).with_beats(btx);
+        tx.send(NoteEvent::Clicks { count: 5, every: Duration::from_millis(50) }).unwrap();
+        let mut buf = vec![0.0; 480];
+        s.render(&mut buf);
+        tx.send(NoteEvent::StopClicks).unwrap();
+        for _ in 0..30 {
+            s.render(&mut buf);
+        }
+        assert_eq!(brx.try_iter().count(), 1);
+        assert!(buf.iter().all(|v| v.abs() < 1e-6));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod audio;
+mod delay;
 mod keymap;
 mod keys;
 mod lesson;
@@ -11,11 +12,12 @@ mod qwerty_view;
 mod theme;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Key, Sense, Vec2};
 
-use audio::{Audio, NoteEvent};
+use audio::{Change, NoteEvent, Output};
 use keymap::{labels_for, note_name, offset_for, DEFAULT_BASE, MAX_BASE, MIN_BASE, SPAN};
 use keys::KeyLook;
 use lesson::{Lesson, Outcome, C_MAJOR_SCALE};
@@ -34,6 +36,14 @@ enum Mode {
     Lesson,
 }
 
+/// A message about the sound device, shown above the lesson until dismissed.
+struct Notice {
+    text: String,
+    error: bool,
+    /// offer the delay check (the device hasn't been checked)
+    offer_check: bool,
+}
+
 #[derive(Default)]
 struct Feedback {
     mark: Option<Mark>,
@@ -41,7 +51,10 @@ struct Feedback {
 }
 
 struct App {
-    audio: Result<Audio, String>,
+    out: Output,
+    /// the delay check (F2), while it's open
+    check: Option<delay::Check>,
+    notice: Option<Notice>,
     base: u8,
     /// physical keys currently held -> the note they started (so octave shifts
     /// while holding don't leave stuck notes)
@@ -149,8 +162,14 @@ impl App {
         let store = Store::open(progress::data_dir());
         // same range as egui's own Ctrl +/- zoom, so a saved size is restored as-is
         ctx.set_zoom_factor(store.settings.zoom.clamp(0.2, 5.0));
+        let waker = {
+            let ctx = ctx.clone();
+            Arc::new(move || ctx.request_repaint()) as audio::Waker
+        };
         App {
-            audio: Audio::start(),
+            out: Output::open(waker),
+            check: None,
+            notice: None,
             base: DEFAULT_BASE,
             held: HashMap::new(),
             mode: Mode::FreePlay,
@@ -169,8 +188,186 @@ impl App {
     }
 
     fn send(&self, ev: NoteEvent) {
-        if let Ok(a) = &self.audio {
+        if let Ok(a) = &self.out.audio {
             a.send(ev);
+        }
+    }
+
+    fn device(&self) -> Option<&str> {
+        self.out.audio.as_ref().ok().map(|a| a.info.device.as_str())
+    }
+
+    /// The checked delay of the device in use, if it was checked.
+    fn delay_ms(&self) -> Option<f32> {
+        self.device().and_then(|d| self.store.settings.delay_ms.get(d).copied())
+    }
+
+    /// The stream was reopened: say where the sound goes now.
+    fn device_changed(&mut self, change: Change) {
+        // the new stream has no voices; forget keys held on the old one
+        self.release_all();
+        if self.check.take().is_some() {
+            self.send(NoteEvent::StopClicks);
+        }
+        self.notice = Some(match change {
+            Change::Moved { from, to } => {
+                let saved = self.store.settings.delay_ms.get(&to).copied();
+                let head = if from.is_some() { format!("Sound moved to {to}.") } else { format!("Sound is back, on {to}.") };
+                let tail = match saved {
+                    Some(ms) => format!(" Its delay was checked before: about {} ms.", delay::shown(ms)),
+                    None => " Its delay hasn't been checked yet.".to_string(),
+                };
+                Notice { text: head + &tail, error: false, offer_check: saved.is_none() }
+            }
+            Change::Lost(e) => Notice {
+                text: format!(
+                    "Sound stopped ({e}). Plug in earphones or speakers, or reconnect Bluetooth: \
+                     the app switches to them by itself."
+                ),
+                error: true,
+                offer_check: false,
+            },
+        });
+    }
+
+    /// Start (or restart) the delay check on the device in use.
+    fn start_check(&mut self) {
+        let Some(dev) = self.device().map(str::to_string) else {
+            self.notice = Some(Notice {
+                text: "The delay check needs sound. Plug in earphones or speakers first.".into(),
+                error: true,
+                offer_check: false,
+            });
+            return;
+        };
+        self.release_all();
+        if let Ok(a) = &self.out.audio {
+            // drop click times left over from an earlier check
+            while a.beats.try_recv().is_ok() {}
+        }
+        self.send(NoteEvent::Clicks { count: delay::CLICKS, every: delay::EVERY });
+        self.check = Some(delay::Check::new(dev));
+    }
+
+    fn close_check(&mut self) {
+        if self.check.take().is_some() {
+            self.send(NoteEvent::StopClicks);
+        }
+    }
+
+    /// Keys while the delay check is open: any key is a tap, Esc stops,
+    /// and after the result Enter closes and F2 goes again.
+    fn check_input(&mut self, events: &[egui::Event]) {
+        let now = Instant::now();
+        for ev in events {
+            let egui::Event::Key { key, physical_key, pressed: true, repeat: false, modifiers } = ev else {
+                continue;
+            };
+            if modifiers.ctrl || modifiers.alt || modifiers.command {
+                continue;
+            }
+            let k = physical_key.unwrap_or(*key);
+            let finished = self.check.as_ref().is_some_and(|c| c.result.is_some());
+            match k {
+                Key::Escape => self.close_check(),
+                Key::Enter if finished => self.close_check(),
+                Key::F2 if finished => self.start_check(),
+                _ if !finished => {
+                    if let Some(c) = self.check.as_mut() {
+                        c.taps.push(now);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Collect click times; when the clicks are over, work out the delay and save it.
+    fn update_check(&mut self) {
+        let Some(c) = self.check.as_mut() else { return };
+        if c.result.is_some() {
+            return;
+        }
+        if let Ok(a) = &self.out.audio {
+            c.beats.extend(a.beats.try_iter());
+        }
+        if c.clicks_done(Instant::now()) {
+            let r = delay::measure(&c.beats, &c.taps);
+            if let Ok(ms) = r {
+                self.store.settings.delay_ms.insert(c.device.clone(), ms);
+                self.store.save_settings();
+                if self.notice.as_ref().is_some_and(|n| n.offer_check) {
+                    self.notice = None;
+                }
+            }
+            c.result = Some(r);
+        }
+    }
+
+    fn check_window(&mut self, ctx: &egui::Context) {
+        let Some(c) = &self.check else { return };
+        let now = Instant::now();
+        let mut close = false;
+        let mut again = false;
+        let resp = egui::Modal::new(egui::Id::unique("delay-check")).show(ctx, |ui| {
+            ui.set_max_width(560.0);
+            ui.heading("Check the sound delay");
+            ui.label(format!("Sound device: {}", c.device));
+            ui.add_space(6.0);
+            match &c.result {
+                None => {
+                    ui.label(
+                        "Delay (also called latency) is the time between a key press and hearing the note. \
+                         Wired earphones add almost none. Bluetooth earphones often add 0.15 to 0.3 seconds, \
+                         because the sound is packed into small radio bursts and has to wait for each one.",
+                    );
+                    ui.add_space(6.0);
+                    ui.label(format!(
+                        "You'll hear {} clicks, one a second. Press Space (or any key) on each click, \
+                         in time with it, like clapping along to a song. The first {} are for finding \
+                         the beat and don't count.",
+                        delay::CLICKS,
+                        delay::WARMUP
+                    ));
+                    ui.add_space(6.0);
+                    let heard = c.beats.iter().filter(|b| **b <= now).count();
+                    ui.strong(if heard == 0 {
+                        "Listen...".to_string()
+                    } else if heard <= delay::WARMUP {
+                        format!("Click {heard} of {}: finding the beat", delay::CLICKS)
+                    } else {
+                        format!("Click {heard} of {}: counting", delay::CLICKS)
+                    });
+                    ui.add(egui::ProgressBar::new(heard as f32 / delay::CLICKS as f32));
+                    ui.weak("Esc stops.");
+                }
+                Some(Ok(ms)) => {
+                    ui.strong(format!("Delay: about {} ms.", delay::shown(*ms)));
+                    ui.label(delay::verdict(*ms));
+                    ui.weak(
+                        "This counts everything between the app and your tap: the earphones, the keyboard, \
+                         and your own timing. It's saved for this device, and used when the app scores timing.",
+                    );
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        close = ui.button("Done (Enter)").clicked();
+                        again = ui.button("Check again (F2)").clicked();
+                    });
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(theme::WRONG, e);
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        again = ui.button("Try again (F2)").clicked();
+                        close = ui.button("Close (Enter)").clicked();
+                    });
+                }
+            }
+        });
+        if resp.should_close() || close {
+            self.close_check();
+        } else if again {
+            self.start_check();
         }
     }
 
@@ -204,6 +401,8 @@ impl App {
                 played: note,
                 correct: t == note,
                 dt_ms,
+                output: self.device().map(str::to_string),
+                delay_ms: self.delay_ms(),
             };
             self.store.log(&a);
         }
@@ -270,6 +469,10 @@ impl App {
             self.release_all();
             return;
         }
+        if self.check.is_some() {
+            self.check_input(&events);
+            return;
+        }
         for ev in events {
             if let egui::Event::Key { key, physical_key, pressed, repeat, modifiers } = ev {
                 // Ctrl/Alt combos belong to the app (Ctrl +/- is zoom). Key-ups still
@@ -282,6 +485,7 @@ impl App {
                     (Key::ArrowLeft, true) => self.shift_octave(-1),
                     (Key::ArrowRight, true) => self.shift_octave(1),
                     (Key::Enter, true) if !repeat && self.mode == Mode::Lesson => self.start_lesson(),
+                    (Key::F2, true) if !repeat => self.start_check(),
                     (Key::F1, true) if !repeat && self.mode == Mode::Lesson && self.run_level <= 2 => self.show_intro = !self.show_intro,
                     (_, true) if !repeat && !self.held.contains_key(&k) => {
                         if let Some(o) = offset_for(k) {
@@ -358,21 +562,29 @@ impl App {
         });
     }
 
-    fn status_bar(&self, ui: &mut egui::Ui) {
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            match &self.audio {
+            match &self.out.audio {
                 Ok(a) => {
                     let ms = a.info.buffer_ms();
+                    let delay = match self.delay_ms() {
+                        Some(d) => format!("delay about {} ms", delay::shown(d)),
+                        None => "delay not checked".into(),
+                    };
                     ui.label(format!(
-                        "Sound: {} · buffer {}",
+                        "Sound: {} · buffer {} · {delay}",
                         a.info.device,
                         if ms > 0.0 { format!("{ms:.0} ms") } else { "starting".into() }
                     ))
                     .on_hover_text(format!(
-                        "{} Hz. Practice data is saved in {}",
+                        "Buffer: the slice of sound the app hands over at a time. Delay: measured by the \
+                         delay check (F2) for this device.\n{} Hz. Practice data is saved in {}",
                         a.info.sample_rate,
                         self.store.dir().display()
                     ));
+                    if ui.small_button("Check delay (F2)").clicked() {
+                        self.start_check();
+                    }
                 }
                 Err(e) => {
                     ui.colored_label(theme::WRONG, format!("No sound: {e}"))
@@ -383,6 +595,31 @@ impl App {
                 ui.weak("Ctrl + and Ctrl - change the size");
             });
         });
+    }
+
+    fn notice_band(&mut self, ui: &mut egui::Ui) {
+        let Some(n) = &self.notice else { return };
+        let mut dismiss = false;
+        let mut check = false;
+        ui.group(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if n.error {
+                    ui.colored_label(theme::WRONG, &n.text);
+                } else {
+                    ui.strong(&n.text);
+                }
+                if n.offer_check {
+                    check = ui.button("Check its delay (F2)").clicked();
+                }
+                dismiss = ui.button("OK").clicked();
+            });
+        });
+        ui.add_space(GAP);
+        if check {
+            self.start_check();
+        } else if dismiss {
+            self.notice = None;
+        }
     }
 
     fn feedback_line(&self, ui: &mut egui::Ui, level: u8) {
@@ -417,7 +654,17 @@ impl eframe::App for App {
                 m.surrender_focus(id);
             }
         });
+        if let Some(change) = self.out.poll() {
+            self.device_changed(change);
+        }
+        // keep polling the sound device while idle
+        ctx.request_repaint_after(audio::CHECK_EVERY);
         self.handle_input(&ctx);
+        self.update_check();
+        if self.check.is_some() {
+            // taps are timed when their frame runs, so keep frames coming
+            ctx.request_repaint();
+        }
         let zoom = ctx.zoom_factor();
         if (zoom - self.store.settings.zoom).abs() > 0.001 {
             self.store.settings.zoom = zoom;
@@ -435,7 +682,10 @@ impl eframe::App for App {
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
 
+        self.check_window(&ctx);
+
         egui::CentralPanel::default().show(ui, |ui| {
+            self.notice_band(ui);
             ui.horizontal(|ui| {
                 ui.label(format!("A plays {}. Left and Right arrow keys move up or down an octave.", note_name(self.base)));
             });
