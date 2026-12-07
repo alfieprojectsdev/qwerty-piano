@@ -245,6 +245,14 @@ pub const TERMS: &[Term] = &[
         example: &[],
     },
     Term {
+        word: "sustain pedal",
+        aliases: &["sustain"],
+        plain: "A piano pedal that keeps notes ringing after you let go of the keys. In this app, hold Space.",
+        why: "On a real piano it lifts the felt dampers off every string so they keep vibrating. Pianists use it to join notes the hand can't hold.",
+        lesson: None,
+        example: &[],
+    },
+    Term {
         word: "ledger line",
         aliases: &["ledger lines"],
         plain: "A short extra line for a note above or below the 5 staff lines. Middle C sits on one.",

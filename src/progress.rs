@@ -45,6 +45,9 @@ pub struct Attempt {
     pub output: Option<String>,
     #[serde(default)]
     pub delay_ms: Option<f32>,
+    /// Shift (peek) was held during this step, showing the hidden aids
+    #[serde(default)]
+    pub peeked: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -102,8 +105,9 @@ impl Progress {
 
     /// Record a finished run; returns (old level, new level). With
     /// `moves_level` false (the learner picked the level by hand) the run is
-    /// recorded but the level stays.
-    pub fn finish_run(&mut self, lesson: &str, accuracy: f32, moves_level: bool) -> (u8, u8) {
+    /// recorded but the level stays. With `can_rise` false (the learner
+    /// peeked at hidden aids) the level can drop but not rise.
+    pub fn finish_run(&mut self, lesson: &str, accuracy: f32, moves_level: bool, can_rise: bool) -> (u8, u8) {
         let p = self.lessons.entry(lesson.to_string()).or_insert(LessonProgress { level: 1, ..Default::default() });
         let old = p.level.clamp(1, 4);
         p.runs += 1;
@@ -115,7 +119,7 @@ impl Progress {
         p.last_decay_ms = 0;
         p.level = if !moves_level {
             old
-        } else if accuracy >= LEVEL_UP_AT {
+        } else if accuracy >= LEVEL_UP_AT && can_rise {
             (old + 1).min(4)
         } else if accuracy < LEVEL_DOWN_BELOW {
             old.saturating_sub(1).max(1)
@@ -210,26 +214,31 @@ mod tests {
     fn levels_move_with_accuracy() {
         let mut p = Progress::default();
         assert_eq!(p.level("x"), 1);
-        assert_eq!(p.finish_run("x", 95.0, true), (1, 2));
-        assert_eq!(p.finish_run("x", 80.0, true), (2, 2));
-        assert_eq!(p.finish_run("x", 50.0, true), (2, 1));
-        assert_eq!(p.finish_run("x", 50.0, true), (1, 1));
+        assert_eq!(p.finish_run("x", 95.0, true, true), (1, 2));
+        assert_eq!(p.finish_run("x", 80.0, true, true), (2, 2));
+        assert_eq!(p.finish_run("x", 50.0, true, true), (2, 1));
+        assert_eq!(p.finish_run("x", 50.0, true, true), (1, 1));
         for _ in 0..10 {
-            p.finish_run("x", 100.0, true);
+            p.finish_run("x", 100.0, true, true);
         }
         assert_eq!(p.level("x"), 4);
         assert_eq!(p.lessons["x"].runs, 14);
         // picked by hand: recorded, level stays
-        assert_eq!(p.finish_run("x", 10.0, false), (4, 4));
+        assert_eq!(p.finish_run("x", 10.0, false, true), (4, 4));
         assert_eq!(p.lessons["x"].runs, 15);
+        // peeked: can drop, can't rise
+        let mut q = Progress::default();
+        assert_eq!(q.finish_run("y", 100.0, true, false), (1, 1));
+        q.finish_run("y", 100.0, true, true);
+        assert_eq!(q.finish_run("y", 50.0, true, false), (2, 1));
     }
 
     #[test]
     fn long_break_drops_one_level_once() {
         let mut p = Progress::default();
         assert_eq!(p.decay("x", 0), None);
-        p.finish_run("x", 95.0, true);
-        p.finish_run("x", 95.0, true);
+        p.finish_run("x", 95.0, true, true);
+        p.finish_run("x", 95.0, true, true);
         let last = p.lessons["x"].last_run_ms;
         assert_eq!(p.decay("x", last + 6 * DAY_MS), None);
         assert_eq!(p.decay("x", last + 9 * DAY_MS), Some((3, 2, 9)));
@@ -237,7 +246,7 @@ mod tests {
         assert_eq!(p.decay("x", last + 20 * DAY_MS), None);
         assert_eq!(p.level("x"), 2);
         // a run after the break, then another break: drops again
-        p.finish_run("x", 80.0, true);
+        p.finish_run("x", 80.0, true, true);
         // (the test's clock ran ahead above; put this run after that break)
         p.lessons.get_mut("x").unwrap().last_run_ms = last + 21 * DAY_MS;
         let last = last + 21 * DAY_MS;
@@ -252,9 +261,9 @@ mod tests {
             s.log(&Attempt {
                 ts_ms: 1, session: 1, lesson: "L".into(), level: 1, step: 0,
                 target: 60, played: 62, correct: false, dt_ms: None,
-                output: Some("Speakers".into()), delay_ms: Some(31.0),
+                output: Some("Speakers".into()), delay_ms: Some(31.0), peeked: false,
             });
-            s.progress.finish_run("L", 100.0, true);
+            s.progress.finish_run("L", 100.0, true, true);
             s.save_progress();
             s.settings.zoom = 1.25;
             s.settings.delay_ms.insert("Headphones (BT)".into(), 212.0);

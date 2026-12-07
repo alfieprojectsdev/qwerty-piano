@@ -12,6 +12,7 @@ mod piano_view;
 mod progress;
 mod qwerty_view;
 mod theme;
+mod winkeys;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -102,6 +103,12 @@ struct App {
     level_note: Option<String>,
     /// the level was changed by hand at some point in this run
     picked_by_hand: bool,
+    /// Space is down: the sustain pedal
+    sustain: bool,
+    /// Shift was held (peek) at some point during the current step
+    peeked_step: bool,
+    /// steps in this run that needed a peek
+    peek_steps: u32,
     store: Store,
 }
 
@@ -204,6 +211,13 @@ fn term_text(
     clicked
 }
 
+/// Show a glossary word's definition when pointing at `r`.
+fn term_hover(r: &egui::Response, word: &str) {
+    if let Some(t) = glossary::TERMS.iter().find(|t| t.word == word) {
+        r.clone().on_hover_text(t.plain);
+    }
+}
+
 fn plural(n: u32, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
@@ -237,6 +251,9 @@ impl App {
             show_intro: false,
             level_note: None,
             picked_by_hand: false,
+            sustain: false,
+            peeked_step: false,
+            peek_steps: 0,
             show_glossary: false,
             glossary_sel: 0,
             store,
@@ -482,10 +499,15 @@ impl App {
                 dt_ms,
                 output: self.device().map(str::to_string),
                 delay_ms: self.delay_ms(),
+                peeked: self.peeked_step,
             };
             self.store.log(&a);
         }
-        match self.lesson.play(note) {
+        let outcome = self.lesson.play(note);
+        if matches!(outcome, Outcome::Correct | Outcome::Finished) && std::mem::take(&mut self.peeked_step) {
+            self.peek_steps += 1;
+        }
+        match outcome {
             Outcome::Correct => {
                 self.last_wrong = None;
                 self.flashes.push((note, Mark::Check, now));
@@ -498,12 +520,18 @@ impl App {
                 let acc = self.lesson.accuracy();
                 let earned = self.store.progress.level(self.lesson.def.title);
                 let by_hand = self.picked_by_hand || self.run_level != earned;
-                let (old, new) = self.store.progress.finish_run(self.lesson.def.title, acc, !by_hand);
+                let peeks = self.peek_steps;
+                let (old, new) = self.store.progress.finish_run(self.lesson.def.title, acc, !by_hand, peeks == 0);
                 self.store.save_progress();
                 let lvl = if by_hand {
                     format!("Picked by hand, so the level stays at {}.", LEVEL_NAMES[new as usize - 1])
                 } else if new != old {
                     aids::change_text(old, new)
+                } else if peeks > 0 && acc >= progress::LEVEL_UP_AT && (new as usize) < LEVEL_NAMES.len() {
+                    format!(
+                        "You peeked on {}, so the level stays. A run without Shift drops an aid.",
+                        plural(peeks, "note", "notes")
+                    )
                 } else if new as usize == LEVEL_NAMES.len() {
                     format!("You are on the last level: {}.", LEVEL_NAMES[new as usize - 1])
                 } else {
@@ -530,8 +558,10 @@ impl App {
     }
 
     fn release_all(&mut self) {
-        if !self.held.is_empty() {
+        if !self.held.is_empty() || self.sustain {
             self.held.clear();
+            self.sustain = false;
+            // also lifts the sustain pedal
             self.send(NoteEvent::AllOff);
         }
     }
@@ -559,6 +589,15 @@ impl App {
                     (Key::ArrowLeft, true) => self.shift_octave(-1),
                     (Key::ArrowRight, true) => self.shift_octave(1),
                     (Key::Enter, true) if !repeat && self.mode == Mode::Lesson => self.start_lesson(),
+                    (Key::Space, true) if !repeat => {
+                        self.sustain = true;
+                        self.send(NoteEvent::Sustain(true));
+                    }
+                    (Key::Space, false) => {
+                        if std::mem::take(&mut self.sustain) {
+                            self.send(NoteEvent::Sustain(false));
+                        }
+                    }
                     (Key::Tab, true) if !repeat => self.show_glossary = !self.show_glossary,
                     (Key::ArrowUp, true) if self.show_glossary => self.move_glossary(-1),
                     (Key::ArrowDown, true) if self.show_glossary => self.move_glossary(1),
@@ -599,6 +638,8 @@ impl App {
         self.lesson = Lesson::new(&C_MAJOR_SCALE);
         let title = self.lesson.def.title;
         self.picked_by_hand = false;
+        self.peeked_step = false;
+        self.peek_steps = 0;
         // a restart keeps the "welcome back" note: the break's drop happens only once
         if !restarting {
             self.level_note = None;
@@ -865,6 +906,16 @@ impl eframe::App for App {
         }
         // keep polling the sound device while idle
         ctx.request_repaint_after(audio::CHECK_EVERY);
+        // Mark a peek before this frame's notes are played: Shift going down in
+        // the same frame as a note must still count for that note's step.
+        if self.mode == Mode::Lesson
+            && self.run_level > 1
+            && self.check.is_none()
+            && !self.lesson.is_done()
+            && ctx.input(|i| i.modifiers.shift && i.focused)
+        {
+            self.peeked_step = true;
+        }
         self.handle_input(&ctx);
         self.update_check();
         if self.check.as_ref().is_some_and(|c| c.result.is_none()) {
@@ -882,7 +933,13 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
 
-        let level = if self.mode == Mode::Lesson { self.run_level } else { self.free_level };
+        let real_level = if self.mode == Mode::Lesson { self.run_level } else { self.free_level };
+        // Peek: holding Shift shows the layer of aids most recently hidden
+        let peek = real_level > 1 && ctx.input(|i| i.modifiers.shift && i.focused) && self.check.is_none();
+        if peek && self.mode == Mode::Lesson && !self.lesson.is_done() {
+            self.peeked_step = true;
+        }
+        let level = if peek { real_level - 1 } else { real_level };
         let aid = aids(level);
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
@@ -897,6 +954,13 @@ impl eframe::App for App {
             self.notice_band(ui);
             ui.horizontal(|ui| {
                 ui.label(format!("A plays {}. Left and Right arrow keys move up or down an octave.", note_name(self.base)));
+                if peek {
+                    ui.strong(format!("Peeking (Shift): showing {}.", LEVEL_NAMES[level as usize - 1]));
+                }
+                if self.sustain {
+                    let r = ui.strong("Sustain pedal down (Space).");
+                    term_hover(&r, "sustain pedal");
+                }
             });
             let mut term_click = None;
             if aid.hint {
@@ -1108,6 +1172,9 @@ fn main() -> eframe::Result {
             )),
         ..Default::default()
     };
+    // turn off the Sticky Keys / Filter Keys shortcuts (Shift is the peek
+    // key) until the window closes
+    let _keys = winkeys::Guard::new();
     eframe::run_native("QWERTY Piano", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))))
 }
 
