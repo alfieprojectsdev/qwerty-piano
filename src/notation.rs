@@ -157,7 +157,7 @@ pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
         let lo_y = y(lay.bot_d + 2);
         let hi_y = y(lay.top_d - 1);
         let raw_y = y(d);
-        let pinned = n.state == State::Wrong && (raw_y > y(lay.bot_d) || raw_y < y(lay.top_d));
+        let pinned = n.state == State::Wrong && (raw_y > lo_y || raw_y < hi_y);
         let cy = if pinned { raw_y.clamp(hi_y, lo_y) } else { raw_y };
         let color = match n.state {
             State::Done => theme::DONE,

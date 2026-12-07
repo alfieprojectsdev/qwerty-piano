@@ -282,7 +282,7 @@ impl App {
                     (Key::ArrowLeft, true) => self.shift_octave(-1),
                     (Key::ArrowRight, true) => self.shift_octave(1),
                     (Key::Enter, true) if !repeat && self.mode == Mode::Lesson => self.start_lesson(),
-                    (Key::F1, true) if !repeat => self.show_intro = !self.show_intro,
+                    (Key::F1, true) if !repeat && self.mode == Mode::Lesson && self.run_level <= 2 => self.show_intro = !self.show_intro,
                     (_, true) if !repeat && !self.held.contains_key(&k) => {
                         if let Some(o) = offset_for(k) {
                             self.note_on(k, self.base + o);
@@ -364,7 +364,7 @@ impl App {
                 Ok(a) => {
                     let ms = a.info.buffer_ms();
                     ui.label(format!(
-                        "Sound: {} · delay {}",
+                        "Sound: {} · buffer {}",
                         a.info.device,
                         if ms > 0.0 { format!("{ms:.0} ms") } else { "starting".into() }
                     ))
@@ -521,7 +521,7 @@ impl eframe::App for App {
                 // captions, otherwise 8 half-spaces at the 4 px minimum), so every
                 // note that ends up drawn is counted here
                 let min_col_w = if captions { 60.0 } else { 32.0 };
-                let most_cols = (ui.available_width() / min_col_w).ceil() as usize;
+                let most_cols = ((ui.available_width() / min_col_w).ceil() as usize).max(4);
                 self.history[self.history.len().saturating_sub(most_cols)..].to_vec()
             };
             let bass = notation::needs_bass(&staff_notes);
