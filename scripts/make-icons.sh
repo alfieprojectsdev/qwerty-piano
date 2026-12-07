@@ -16,4 +16,10 @@ for s in 40 48 64 128 256; do rsvg-convert -w $s -h $s icon.svg -o "$tmp/$s.png"
 
 cp "$tmp/256.png" icon-256.png
 "${im[@]}" "$tmp"/{16,20,24,32,40,48,64,128,256}.png icon.ico
-echo "wrote assets/icon/icon-256.png and assets/icon/icon.ico"
+
+# Precompile the Windows resources (icon + version info) so Windows builds
+# don't need rc.exe / windres. app.res is linked by MSVC, app-gnu.o by MinGW.
+if command -v x86_64-w64-mingw32-windres >/dev/null 2>&1; then wr=x86_64-w64-mingw32-windres; else wr=windres; fi
+"$wr" -O res app.rc -o app.res
+"$wr" -O coff app.rc -o app-gnu.o
+echo "wrote assets/icon/{icon-256.png,icon.ico,app.res,app-gnu.o}"

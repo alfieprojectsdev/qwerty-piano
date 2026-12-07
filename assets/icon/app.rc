@@ -1,0 +1,29 @@
+// Windows resources for the exe: icon + version info.
+// Compiled ahead of time by scripts/make-icons.sh into app.res (MSVC) and
+// app-gnu.o (MinGW), so building on Windows needs no resource compiler.
+#include <winver.h>
+
+1 ICON "icon.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "QWERTY Piano"
+      VALUE "ProductName", "QWERTY Piano"
+      VALUE "FileVersion", "0.1.0"
+      VALUE "ProductVersion", "0.1.0"
+      VALUE "OriginalFilename", "qwerty-piano.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
