@@ -153,11 +153,12 @@ pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
         }
         // A wrong note outside the staff's range is pinned to the edge with an
         // arrow, rather than resizing the staff mid-run.
-        let lo_y = y(lay.bot_d);
-        let hi_y = y(lay.top_d);
+        // Pinned notes sit a step inside the edge so the arrow clears the captions.
+        let lo_y = y(lay.bot_d + 2);
+        let hi_y = y(lay.top_d - 1);
         let raw_y = y(d);
-        let pinned = n.state == State::Wrong && (raw_y > lo_y || raw_y < hi_y);
-        let cy = raw_y.clamp(hi_y, lo_y);
+        let pinned = n.state == State::Wrong && (raw_y > y(lay.bot_d) || raw_y < y(lay.top_d));
+        let cy = if pinned { raw_y.clamp(hi_y, lo_y) } else { raw_y };
         let color = match n.state {
             State::Done => theme::DONE,
             State::Current => theme::ACCENT,

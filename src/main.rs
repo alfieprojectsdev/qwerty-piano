@@ -375,7 +375,8 @@ impl App {
                     ));
                 }
                 Err(e) => {
-                    ui.colored_label(theme::WRONG, format!("No sound: {e}"));
+                    ui.colored_label(theme::WRONG, format!("No sound: {e}"))
+                        .on_hover_text(format!("Practice data is saved in {}", self.store.dir().display()));
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -512,15 +513,19 @@ impl eframe::App for App {
             // not jump while playing, so the staff pins an out-of-range wrong note
             // to its edge instead. In free play only recent notes count, so one
             // old low note doesn't keep the bass staff forever.
+            let captions = aid.staff_names || aid.staff_keys;
             let staff_notes: Vec<u8> = if self.mode == Mode::Lesson {
                 self.lesson.def.notes.to_vec()
             } else {
-                let most_cols = (ui.available_width() / 60.0).ceil() as usize;
+                // narrowest column the staff can use (Layout::col_w: 60 px with
+                // captions, otherwise 8 half-spaces at the 4 px minimum), so every
+                // note that ends up drawn is counted here
+                let min_col_w = if captions { 60.0 } else { 32.0 };
+                let most_cols = (ui.available_width() / min_col_w).ceil() as usize;
                 self.history[self.history.len().saturating_sub(most_cols)..].to_vec()
             };
             let bass = notation::needs_bass(&staff_notes);
             let range = staff_notes.iter().copied().min().zip(staff_notes.iter().copied().max());
-            let captions = aid.staff_names || aid.staff_keys;
             // egui adds item spacing below the staff and the QWERTY picture on top of GAP
             let spacing = 2.0 * ui.spacing().item_spacing.y;
             let avail = (ui.available_height() - spacing).max(0.0);
@@ -603,7 +608,11 @@ impl eframe::App for App {
             let piano_dropped = aid.piano && plan.piano.is_none();
             if qwerty_dropped || piano_dropped {
                 ui.add_space(GAP);
-                let what = if qwerty_dropped { "the keyboard pictures" } else { "the piano" };
+                let what = match (qwerty_dropped, piano_dropped) {
+                    (true, true) => "the keyboard pictures",
+                    (true, false) => "the computer keyboard picture",
+                    _ => "the piano",
+                };
                 ui.weak(format!("Make the window taller, or press Ctrl - to shrink everything, to see {what}."));
             }
         });
