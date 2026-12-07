@@ -296,8 +296,15 @@ impl Audio {
 
     pub fn start(waker: Waker) -> Result<Audio, String> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or(NO_DEVICE)?;
-        let id = device.id().ok().map(|i| i.to_string());
+        let default = host.default_output_device().ok_or(NO_DEVICE)?;
+        let dev_id = default.id().ok();
+        // Open the endpoint itself, not Windows' "follow the default" handle.
+        // On Windows, cpal opens that handle with ActivateAudioInterfaceAsync,
+        // which failed on reopen during a device switch ("Cannot change thread
+        // mode after it is set"); the endpoint path (IMMDevice::Activate) is the
+        // long-standing one. Following the default is done by Output::poll.
+        let device = dev_id.as_ref().and_then(|i| host.device_by_id(i)).unwrap_or(default);
+        let id = dev_id.map(|i| i.to_string());
         let name = device
             .description()
             .map(|d| d.name().to_string())
@@ -346,10 +353,11 @@ fn default_id() -> Option<String> {
     cpal::default_host().default_output_device().and_then(|d| d.id().ok()).map(|i| i.to_string())
 }
 
-/// How often to compare the default device with the one in use. Windows
-/// also reports a switch through the stream's error callback, which wakes
-/// the UI at once; this check is the fallback, and retries when there was
-/// no device at all.
+/// How often to compare the default device with the one in use. The stream
+/// is opened on the endpoint itself, so a switch of the default is noticed
+/// here; a device that goes away also reports through the stream's error
+/// callback, which wakes the UI at once. This check also retries when there
+/// was no device at all.
 pub const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// Least time between two attempts to reopen the same device.
 const RETRY_EVERY: Duration = Duration::from_secs(1);
@@ -366,22 +374,74 @@ pub enum Change {
     Restarted,
 }
 
+/// After a failed reopen, how many tries in a row before saying sound
+/// stopped. Windows can refuse a device for a moment while it switches.
+const FAILS_BEFORE_LOST: u32 = 2;
+
+/// Decides what to tell the learner after each attempt to (re)open sound.
+/// Kept apart from the device calls so it can be tested.
+#[derive(Default)]
+struct Tracker {
+    /// failed attempts in a row
+    fails: u32,
+    /// the device sound was on before the failures started
+    pending: Option<String>,
+    /// "sound stopped" has been shown and not yet answered by "sound is back"
+    lost_shown: bool,
+}
+
+impl Tracker {
+    /// `from`: the device open before this attempt (None if none was).
+    /// `result`: the device opened, or the error. `any_device`: Windows has a
+    /// default output right now.
+    fn after_open(&mut self, from: Option<String>, result: Result<&str, &str>, any_device: bool) -> Option<Change> {
+        match result {
+            Ok(to) => {
+                let from = from.or(self.pending.take());
+                self.fails = 0;
+                if std::mem::take(&mut self.lost_shown) {
+                    Some(Change::Moved { from: None, to: to.to_string() })
+                } else if from.as_deref() != Some(to) {
+                    Some(Change::Moved { from, to: to.to_string() })
+                } else {
+                    Some(Change::Restarted)
+                }
+            }
+            Err(e) => {
+                self.fails += 1;
+                if from.is_some() {
+                    self.pending = from;
+                }
+                let had_sound = self.pending.is_some();
+                if had_sound && !self.lost_shown && (!any_device || self.fails >= FAILS_BEFORE_LOST) {
+                    self.lost_shown = true;
+                    Some(Change::Lost(e.to_string()))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
 /// The audio stream plus the logic that keeps it on the default device.
 pub struct Output {
     pub audio: Result<Audio, String>,
     waker: Waker,
     last_check: Instant,
     last_try: Instant,
+    tracker: Tracker,
 }
 
 impl Output {
     pub fn open(waker: Waker) -> Output {
         let now = Instant::now();
-        Output { audio: Audio::start(waker.clone()), waker, last_check: now, last_try: now }
+        Output { audio: Audio::start(waker.clone()), waker, last_check: now, last_try: now, tracker: Tracker::default() }
     }
 
     /// Call every frame, and at least every `CHECK_EVERY`. Reopens the stream
-    /// when the default device changed or the stream broke.
+    /// when the default device changed or the stream broke, and retries
+    /// while there's a device but it wouldn't open.
     pub fn poll(&mut self) -> Option<Change> {
         let now = Instant::now();
         let broken = matches!(&self.audio, Ok(a) if a.broken.load(Ordering::Relaxed));
@@ -400,6 +460,11 @@ impl Output {
             Err(_) => want.is_some() && retry_ok,
         };
         if !reopen {
+            // a quiet failed retry followed by the last device going away:
+            // nothing will be retried, so say sound stopped now
+            if self.audio.is_err() && want.is_none() {
+                return self.tracker.after_open(None, Err(NO_DEVICE), false);
+            }
             return None;
         }
         let from = self.audio.as_ref().ok().map(|a| a.info.device.clone());
@@ -407,14 +472,11 @@ impl Output {
         self.audio = Err(NO_DEVICE.into());
         self.last_try = now;
         self.audio = Audio::start(self.waker.clone());
-        match &self.audio {
-            Ok(a) if from.as_deref() != Some(a.info.device.as_str()) => {
-                Some(Change::Moved { from, to: a.info.device.clone() })
-            }
-            Ok(_) => Some(Change::Restarted),
-            Err(e) if from.is_some() => Some(Change::Lost(e.clone())),
-            Err(_) => None,
-        }
+        let result = match &self.audio {
+            Ok(a) => Ok(a.info.device.as_str()),
+            Err(e) => Err(e.as_str()),
+        };
+        self.tracker.after_open(from, result, default_id().is_some())
     }
 }
 
@@ -505,6 +567,36 @@ fn build_typed<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brief_refusal_during_a_switch_stays_quiet() {
+        let mut t = Tracker::default();
+        // Windows refuses once while switching, then the new device opens
+        assert_eq!(t.after_open(Some("Speakers".into()), Err("busy"), true), None);
+        assert_eq!(
+            t.after_open(None, Ok("Headphones"), true),
+            Some(Change::Moved { from: Some("Speakers".into()), to: "Headphones".into() })
+        );
+    }
+
+    #[test]
+    fn repeated_refusal_or_no_device_says_sound_stopped_once() {
+        let mut t = Tracker::default();
+        assert_eq!(t.after_open(Some("Speakers".into()), Err("busy"), true), None);
+        assert_eq!(t.after_open(None, Err("busy"), true), Some(Change::Lost("busy".into())));
+        assert_eq!(t.after_open(None, Err("busy"), true), None);
+        assert_eq!(t.after_open(None, Ok("Speakers"), true), Some(Change::Moved { from: None, to: "Speakers".into() }));
+        // unplugged with nothing left: at once
+        let mut t = Tracker::default();
+        assert_eq!(t.after_open(Some("Speakers".into()), Err("none"), false), Some(Change::Lost("none".into())));
+    }
+
+    #[test]
+    fn no_sound_at_start_is_not_reported_as_lost() {
+        let mut t = Tracker::default();
+        assert_eq!(t.after_open(None, Err("none"), false), None);
+        assert_eq!(t.after_open(None, Ok("Speakers"), true), Some(Change::Moved { from: None, to: "Speakers".into() }));
+    }
 
     #[test]
     fn a4_is_440() {
