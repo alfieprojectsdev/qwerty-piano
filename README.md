@@ -13,7 +13,7 @@ Both hands on the home row:
   C D E F G A B C D E F     (C4 to F5 by default)
   left hand A-F, right hand G-'
 ```
-Left / Right arrow: shift octave. Enter: restart the lesson. F1: show or hide the lesson notes. F2: check the sound delay. Ctrl + / Ctrl - / Ctrl 0: make everything bigger, smaller or default (remembered). Mapping uses physical key positions, so it works on non-US layouts too.
+Left / Right arrow: shift octave. Enter: restart the lesson. F1: show or hide the lesson notes. F2: check the sound delay. Tab: open or close the glossary (Up/Down move through it). Ctrl + / Ctrl - / Ctrl 0: make everything bigger, smaller or default (remembered). Mapping uses physical key positions, so it works on non-US layouts too.
 
 The screen splits its height between the staff, the keyboard picture and the piano so all three fit. If the window is too short, the piano picture is dropped first; if even the keyboard picture can't fit, the piano is shown alone when it fits. A one-line hint says what is hidden.
 
@@ -36,6 +36,9 @@ The screen splits its height between the staff, the keyboard picture and the pia
 The QWERTY picture outlasts the piano picture because the computer keyboard is the instrument here. The staff grows as the pictures go away.
 
 Each lesson remembers its level. Finishing a run at >= 90% accuracy drops one layer of aids; under 70% brings one back (thresholds are a first guess). A lesson not played for 7 days or more starts one level lower, once per break, and says so. The dropdown overrides the level for the current run; such a run is recorded but doesn't change the earned level. Enter restarts a lesson.
+
+## Glossary
+`src/glossary.rs` holds every music word the app shows: a plain definition, why the convention exists, the lesson that teaches it, and notes to light on a small QWERTY picture. Glossary words in lesson notes and hints are found automatically (longest match, whole words) and underlined the first time they appear in a block: pointing at one shows its meaning, clicking opens the glossary on it. Tests check that every word in a lesson's text is taught in that lesson or earlier, and that every interval name a hint can produce has an entry.
 
 ## Fonts
 Clefs and sharps use a renamed subset of the Bravura music font (SIL Open Font License); see `assets/fonts/`.
