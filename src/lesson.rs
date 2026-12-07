@@ -1,6 +1,6 @@
 //! Guided lessons: a sequence of target notes plus a little theory per step.
 
-use crate::keymap::{interval_name, note_name};
+use crate::keymap::{interval_phrase, note_name};
 use std::time::{Duration, Instant};
 
 pub struct LessonDef {
@@ -93,9 +93,9 @@ impl Lesson {
         match (self.step.checked_sub(1).and_then(|p| self.def.notes.get(p)), self.target()) {
             (Some(&prev), Some(t)) if prev == t => format!("Next: {} again.", note_name(t)),
             (Some(&prev), Some(t)) => format!(
-                "Next: {}, a {} from {}.",
+                "Next: {}, {} from {}.",
                 note_name(t),
-                interval_name(prev, t),
+                interval_phrase(prev, t),
                 note_name(prev)
             ),
             (None, Some(t)) => format!("Start on {}.", note_name(t)),

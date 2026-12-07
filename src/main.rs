@@ -104,8 +104,8 @@ const PIANO_MAX: f32 = 260.0;
 /// Share the height between staff, QWERTY picture and piano so all of them
 /// fit. When there isn't room for everything the piano goes first, then the
 /// QWERTY picture shrinks; the staff (the thing being learned) never drops.
-fn plan_layout(avail: f32, width: f32, qwerty: bool, piano: bool, bass: bool, captions: bool, highest: Option<u8>) -> Plan {
-    let staff_min = notation::Layout::fit(0.0, bass, captions, highest).height();
+fn plan_layout(avail: f32, width: f32, qwerty: bool, piano: bool, bass: bool, captions: bool, range: Option<(u8, u8)>) -> Plan {
+    let staff_min = notation::Layout::fit(0.0, bass, captions, range).height();
     let staff_max = if bass { STAFF_MAX_GRAND } else { STAFF_MAX_TREBLE };
     let q_min = qwerty_view::height_for(qwerty_view::MIN_UNIT);
     let (ws, wq) = match (qwerty, piano) {
@@ -147,7 +147,8 @@ impl App {
     fn new(ctx: &egui::Context) -> Self {
         theme::install(ctx);
         let store = Store::open(progress::data_dir());
-        ctx.set_zoom_factor(store.settings.zoom.clamp(0.5, 3.0));
+        // same range as egui's own Ctrl +/- zoom, so a saved size is restored as-is
+        ctx.set_zoom_factor(store.settings.zoom.clamp(0.2, 5.0));
         App {
             audio: Audio::start(),
             base: DEFAULT_BASE,
@@ -223,7 +224,7 @@ impl App {
                     format!("Next run uses fewer aids: {}.", LEVEL_NAMES[new as usize - 1])
                 } else if new < old {
                     format!("Next run brings back some aids: {}.", LEVEL_NAMES[new as usize - 1])
-                } else if new as usize == LEVEL_NAMES.len() && acc >= progress::LEVEL_UP_AT {
+                } else if new as usize == LEVEL_NAMES.len() {
                     format!("You are on the last level: {}.", LEVEL_NAMES[new as usize - 1])
                 } else {
                     format!("Get {:.0}% right to drop an aid.", progress::LEVEL_UP_AT)
@@ -271,8 +272,9 @@ impl App {
         }
         for ev in events {
             if let egui::Event::Key { key, physical_key, pressed, repeat, modifiers } = ev {
-                // Ctrl/Alt combos belong to the app (Ctrl +/- is zoom)
-                if modifiers.ctrl || modifiers.alt || modifiers.command {
+                // Ctrl/Alt combos belong to the app (Ctrl +/- is zoom). Key-ups still
+                // go through, or a note held while pressing Ctrl would stick.
+                if pressed && (modifiers.ctrl || modifiers.alt || modifiers.command) {
                     continue;
                 }
                 let k = physical_key.unwrap_or(key);
@@ -438,10 +440,11 @@ impl eframe::App for App {
             });
             if level <= 2 {
                 match self.last_notes.as_slice() {
+                    [a, b] if a == b => ui.label(format!("Last: {} again.", note_name(*b))),
                     [a, b] => ui.label(format!(
-                        "Last: {}, a {} from {}.",
+                        "Last: {}, {} from {}.",
                         note_name(*b),
-                        keymap::interval_name(*a, *b),
+                        keymap::interval_phrase(*a, *b),
                         note_name(*a)
                     )),
                     [a] => ui.label(format!("Last: {}.", note_name(*a))),
@@ -504,34 +507,32 @@ impl eframe::App for App {
             }
             ui.add_space(GAP);
 
-            // Which notes the staff shows decides whether it needs a bass staff.
-            // A wrong note still shown as a ghost counts too, or it can fall off the staff.
+            // The notes the staff can show decide its shape (bass staff, room for
+            // ledger notes). A wrong note is left out on purpose: the layout must
+            // not jump while playing, so the staff pins an out-of-range wrong note
+            // to its edge instead. In free play only recent notes count, so one
+            // old low note doesn't keep the bass staff forever.
             let staff_notes: Vec<u8> = if self.mode == Mode::Lesson {
-                let mut v = self.lesson.def.notes.to_vec();
-                if let Some((w, t)) = self.last_wrong {
-                    if t.elapsed() < WRONG_GHOST {
-                        v.push(w);
-                    }
-                }
-                v
+                self.lesson.def.notes.to_vec()
             } else {
-                self.history.clone()
+                let most_cols = (ui.available_width() / 60.0).ceil() as usize;
+                self.history[self.history.len().saturating_sub(most_cols)..].to_vec()
             };
             let bass = notation::needs_bass(&staff_notes);
-            let highest = staff_notes.iter().copied().max();
+            let range = staff_notes.iter().copied().min().zip(staff_notes.iter().copied().max());
             let captions = aid.staff_names || aid.staff_keys;
             // egui adds item spacing below the staff and the QWERTY picture on top of GAP
             let spacing = 2.0 * ui.spacing().item_spacing.y;
-            let plan = plan_layout(
-                (ui.available_height() - spacing).max(0.0),
-                ui.available_width(),
-                aid.qwerty,
-                aid.piano,
-                bass,
-                captions,
-                highest,
-            );
-            let lay = notation::Layout::fit(plan.staff, bass, captions, highest);
+            let avail = (ui.available_height() - spacing).max(0.0);
+            let width = ui.available_width();
+            let mut plan = plan_layout(avail, width, aid.qwerty, aid.piano, bass, captions, range);
+            let dropped = (aid.qwerty && plan.qwerty_unit.is_none()) || (aid.piano && plan.piano.is_none());
+            if dropped {
+                // keep room for the one-line hint that explains what's missing
+                let hint_h = ui.text_style_height(&egui::TextStyle::Body) + GAP + ui.spacing().item_spacing.y;
+                plan = plan_layout((avail - hint_h).max(0.0), width, aid.qwerty, aid.piano, bass, captions, range);
+            }
+            let lay = notation::Layout::fit(plan.staff, bass, captions, range);
             let cols = lay.columns(ui.available_width());
 
             let caption = |n: u8, base: u8| -> String {

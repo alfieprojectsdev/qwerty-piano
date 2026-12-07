@@ -79,12 +79,14 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Fit the staff into `height` px. `bass` adds the bass staff; `highest`
-    /// is the highest note shown, so ledger notes above the staff stay visible.
-    pub fn fit(height: f32, bass: bool, captions: bool, highest: Option<u8>) -> Layout {
+    /// Fit the staff into `height` px. `bass` adds the bass staff; `range` is
+    /// the (lowest, highest) note shown, so ledger notes above the treble
+    /// staff and below the bass staff stay visible.
+    pub fn fit(height: f32, bass: bool, captions: bool, range: Option<(u8, u8)>) -> Layout {
         // room up to C6 (two ledger lines) by default, more if a note needs it
-        let top_d = highest.map(|n| diatonic(n).0 + 2).unwrap_or(0).max(42);
-        let bot_d = if bass { 14 } else { 24 };
+        let top_d = range.map(|(_, hi)| diatonic(hi).0 + 2).unwrap_or(0).max(42);
+        // room down to C2 on the grand staff, more if a note needs it
+        let bot_d = if bass { range.map(|(lo, _)| diatonic(lo).0 - 2).unwrap_or(14).min(14) } else { 24 };
         let caption_h = if captions { 28.0 } else { 6.0 };
         let half = ((height - caption_h) / (top_d - bot_d) as f32).clamp(4.0, 9.0);
         Layout { half, top_d, bot_d, caption_h }
@@ -149,7 +151,13 @@ pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
         if cx > rect.right() - 12.0 {
             continue;
         }
-        let cy = y(d);
+        // A wrong note outside the staff's range is pinned to the edge with an
+        // arrow, rather than resizing the staff mid-run.
+        let lo_y = y(lay.bot_d);
+        let hi_y = y(lay.top_d);
+        let raw_y = y(d);
+        let pinned = n.state == State::Wrong && (raw_y > lo_y || raw_y < hi_y);
+        let cy = raw_y.clamp(hi_y, lo_y);
         let color = match n.state {
             State::Done => theme::DONE,
             State::Current => theme::ACCENT,
@@ -165,7 +173,7 @@ pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
             );
         }
         let lw = half * 2.4 * scale;
-        for l in ledgers(d, bass) {
+        for l in ledgers(d, bass).into_iter().filter(|_| !pinned) {
             p.line_segment([Pos2::new(cx - lw, y(l)), Pos2::new(cx + lw, y(l))], Stroke::new(1.4, color));
         }
         let radius = Vec2::new(half * 1.3, half * 0.95) * scale;
@@ -184,6 +192,17 @@ pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
         if n.state == State::Wrong {
             // shape as well as colour: a cross through the wrong note
             theme::mark(&p, Pos2::new(cx, cy), half * 3.2, Mark::Cross, theme::WRONG);
+            if pinned {
+                // arrow pointing the way the real note lies
+                let dir = if raw_y > lo_y { 1.0 } else { -1.0 };
+                let tip = Pos2::new(cx + half * 2.8, cy + dir * half * 2.4);
+                let base_y = cy + dir * half * 0.6;
+                p.add(egui::Shape::convex_polygon(
+                    vec![tip, Pos2::new(tip.x - half, base_y), Pos2::new(tip.x + half, base_y)],
+                    theme::WRONG,
+                    Stroke::NONE,
+                ));
+            }
         }
         if !n.caption.is_empty() && n.state != State::Wrong {
             p.text(
@@ -228,8 +247,11 @@ mod tests {
         let g = Layout::fit(200.0, true, true, None);
         assert!(g.half < l.half); // grand staff packs tighter in the same height
         // F6 (d=45) gets room above the staff
-        let hi = Layout::fit(200.0, false, true, Some(89));
+        let hi = Layout::fit(200.0, false, true, Some((60, 89)));
         assert_eq!(hi.top_d, 47);
         assert!(hi.height() <= 200.0 + 0.01);
+        // C1 (d=7) gets room below the bass staff
+        let lo = Layout::fit(290.0, true, true, Some((24, 72)));
+        assert_eq!(lo.bot_d, 5);
     }
 }

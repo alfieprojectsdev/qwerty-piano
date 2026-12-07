@@ -87,6 +87,7 @@ impl Progress {
 
 /// Per-machine display settings (settings.json).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
 pub struct Settings {
     /// UI zoom, changed with Ctrl + / Ctrl - / Ctrl 0
     pub zoom: f32,

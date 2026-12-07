@@ -77,6 +77,19 @@ pub fn interval_name(from: u8, to: u8) -> String {
     format!("{base}{dir}")
 }
 
+/// `interval_name` with the article a sentence needs: "a whole step up",
+/// "an octave down", "2 octaves up".
+pub fn interval_phrase(from: u8, to: u8) -> String {
+    let name = interval_name(from, to);
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name
+    } else if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        format!("an {name}")
+    } else {
+        format!("a {name}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +130,8 @@ mod tests {
         assert_eq!(interval_name(60, 76), "major 3rd plus an octave up");
         assert_eq!(interval_name(60, 84), "2 octaves up");
         assert_eq!(interval_name(72, 60), "octave down");
+        assert_eq!(interval_phrase(62, 64), "a whole step up");
+        assert_eq!(interval_phrase(72, 60), "an octave down");
+        assert_eq!(interval_phrase(60, 84), "2 octaves up");
     }
 }
