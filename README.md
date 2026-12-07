@@ -41,6 +41,9 @@ Stored in `%APPDATA%\QwertyPiano` (Windows):
 ## Stack
 Rust + [egui/eframe](https://github.com/emilk/egui) (UI) + [cpal](https://github.com/RustAudio/cpal) (audio, WASAPI on Windows). Synth is additive (8 inharmonic partials, per-partial decay) rendered directly in the audio callback; requests a 256-frame buffer (~5 ms @ 48 kHz) and falls back to the device default. The status bar shows the buffer size actually in use.
 
+## Icon
+Sources are SVGs in `assets/icon/` (`icon.svg` for 40 px and up, pixel-snapped `icon-32.svg` and `icon-16.svg` for small sizes). Run `scripts/make-icons.sh` after editing them to regenerate `icon.ico` (embedded in the Windows exe by `build.rs`) and `icon-256.png` (window icon).
+
 ## Build
 ```
 cargo test

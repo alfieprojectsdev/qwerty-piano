@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3a66"/>
+      <stop offset="1" stop-color="#141b33"/>
+    </linearGradient>
+    <linearGradient id="skirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c9cfdc"/>
+      <stop offset="1" stop-color="#9aa3b8"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e9edf4"/>
+      <stop offset="1" stop-color="#d3d9e5"/>
+    </linearGradient>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#eef1f7"/>
+    </linearGradient>
+    <linearGradient id="lit" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7be3a0"/>
+      <stop offset="1" stop-color="#2fae63"/>
+    </linearGradient>
+    <linearGradient id="black" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a4152"/>
+      <stop offset="1" stop-color="#151925"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <!-- tile -->
+  <rect x="8" y="8" width="240" height="240" rx="54" fill="url(#bg)"/>
+  <rect x="8.5" y="8.5" width="239" height="239" rx="53.5" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+
+  <!-- keycap: skirt + top face (face sits high to suggest depth) -->
+  <g filter="url(#shadow)">
+    <rect x="38" y="44" width="180" height="176" rx="32" fill="url(#skirt)"/>
+  </g>
+  <rect x="52" y="50" width="152" height="144" rx="24" fill="url(#face)"/>
+
+  <!-- face highlight -->
+  <rect x="78" y="53.5" width="100" height="2.5" rx="1.25" fill="#ffffff" fill-opacity="0.75"/>
+
+  <!-- piano keys on the keycap face: C D E with D lit (the app's "target" green) -->
+  <rect x="61" y="61" width="134" height="122" rx="12" fill="#7d879e"/>
+  <path d="M63 62 h40 v108 a12 12 0 0 1 -12 12 h-18 a12 12 0 0 1 -12 -12 z" fill="url(#white)"/>
+  <path d="M107 62 h42 v108 a12 12 0 0 1 -12 12 h-18 a12 12 0 0 1 -12 -12 z" fill="url(#lit)"/>
+  <path d="M153 62 h40 v108 a12 12 0 0 1 -12 12 h-18 a12 12 0 0 1 -12 -12 z" fill="url(#white)"/>
+  <!-- black keys -->
+  <path d="M92 62 h26 v58 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 z" fill="url(#black)"/>
+  <path d="M138 62 h26 v58 a6 6 0 0 1 -6 6 h-14 a6 6 0 0 1 -6 -6 z" fill="url(#black)"/>
+  <rect x="97" y="66" width="3.5" height="48" rx="1.75" fill="#ffffff" fill-opacity="0.2"/>
+  <rect x="143" y="66" width="3.5" height="48" rx="1.75" fill="#ffffff" fill-opacity="0.2"/>
+</svg>

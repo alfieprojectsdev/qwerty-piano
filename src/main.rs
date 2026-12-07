@@ -499,7 +499,11 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("QWERTY Piano")
             .with_inner_size([1100.0, 820.0])
-            .with_min_inner_size([800.0, 600.0]),
+            .with_min_inner_size([800.0, 600.0])
+            .with_icon(std::sync::Arc::new(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/icon-256.png"))
+                    .expect("bundled icon is a valid PNG"),
+            )),
         ..Default::default()
     };
     eframe::run_native("QWERTY Piano", options, Box::new(|_cc| Ok(Box::new(App::new()))))
