@@ -3,6 +3,7 @@
 mod aids;
 mod audio;
 mod delay;
+mod glossary;
 mod keymap;
 mod keys;
 mod lesson;
@@ -94,6 +95,9 @@ struct App {
     last_wrong: Option<(u8, Instant)>,
     /// the lesson's "About" card; F1 toggles it
     show_intro: bool,
+    /// the glossary side panel (Tab), and the word it shows
+    show_glossary: bool,
+    glossary_sel: usize,
     /// a note about this run's level (back from a break, or picked by hand)
     level_note: Option<String>,
     /// the level was changed by hand at some point in this run
@@ -158,6 +162,48 @@ fn plan_layout(avail: f32, width: f32, qwerty: bool, piano: bool, bass: bool, ca
     Plan { staff, qwerty_unit, piano: piano_h }
 }
 
+/// Glossary entries sorted A to Z (ignoring case).
+fn glossary_order() -> Vec<usize> {
+    let mut v: Vec<usize> = (0..glossary::TERMS.len()).collect();
+    v.sort_by_key(|&i| glossary::TERMS[i].word.to_lowercase());
+    v
+}
+
+/// Text with its glossary words underlined: hovering shows the definition,
+/// a click returns the word so the glossary can open on it. A word is
+/// underlined only the first time it appears in the block `seen` tracks.
+fn term_text(
+    ui: &mut egui::Ui,
+    text: &str,
+    seen: &mut HashSet<usize>,
+    style: impl Fn(egui::RichText) -> egui::RichText,
+) -> Option<usize> {
+    let mut clicked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let mut last = 0;
+        for (s, e, t) in glossary::find(text) {
+            if !seen.insert(t) {
+                continue;
+            }
+            if s > last {
+                ui.label(style(egui::RichText::new(&text[last..s])));
+            }
+            let r = ui
+                .add(egui::Label::new(style(egui::RichText::new(&text[s..e]).underline())).sense(Sense::click()))
+                .on_hover_text(glossary::TERMS[t].plain);
+            if r.clicked() {
+                clicked = Some(t);
+            }
+            last = e;
+        }
+        if last < text.len() {
+            ui.label(style(egui::RichText::new(&text[last..])));
+        }
+    });
+    clicked
+}
+
 fn plural(n: u32, one: &str, many: &str) -> String {
     if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
 }
@@ -191,6 +237,8 @@ impl App {
             show_intro: false,
             level_note: None,
             picked_by_hand: false,
+            show_glossary: false,
+            glossary_sel: 0,
             store,
         }
     }
@@ -511,6 +559,9 @@ impl App {
                     (Key::ArrowLeft, true) => self.shift_octave(-1),
                     (Key::ArrowRight, true) => self.shift_octave(1),
                     (Key::Enter, true) if !repeat && self.mode == Mode::Lesson => self.start_lesson(),
+                    (Key::Tab, true) if !repeat => self.show_glossary = !self.show_glossary,
+                    (Key::ArrowUp, true) if self.show_glossary => self.move_glossary(-1),
+                    (Key::ArrowDown, true) if self.show_glossary => self.move_glossary(1),
                     (Key::F2, true) if !repeat => {
                         self.start_check();
                         if self.check.is_some() {
@@ -650,6 +701,104 @@ impl App {
         });
     }
 
+    fn open_term(&mut self, t: usize) {
+        self.glossary_sel = t;
+        self.show_glossary = true;
+    }
+
+    /// Up/Down in the glossary: step through the words A to Z.
+    fn move_glossary(&mut self, dir: i32) {
+        let order = glossary_order();
+        let at = order.iter().position(|&i| i == self.glossary_sel).unwrap_or(0) as i32;
+        let next = (at + dir).clamp(0, order.len() as i32 - 1) as usize;
+        self.glossary_sel = order[next];
+    }
+
+    fn glossary_panel(&mut self, ui: &mut egui::Ui) {
+        let mut pick = None;
+        egui::Panel::right("glossary").default_size(380.0).resizable(true).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.heading("Glossary");
+                ui.weak("Tab closes. Up and Down move through the words.");
+            });
+            ui.separator();
+            let t = &glossary::TERMS[self.glossary_sel];
+            ui.label(egui::RichText::new(t.word).size(22.0).strong());
+            ui.label(t.plain);
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(t.why).italics());
+            ui.add_space(4.0);
+            ui.weak(match t.lesson {
+                Some(l) => format!("Taught in: {l}"),
+                None => "Shown on screen from the start; no lesson of its own yet.".to_string(),
+            });
+            if !t.example.is_empty() {
+                ui.add_space(6.0);
+                let lo = t.example.iter().copied().min().unwrap_or(DEFAULT_BASE);
+                let hi = t.example.iter().copied().max().unwrap_or(DEFAULT_BASE);
+                // the home row starts on a C; pick the C that shows every lit note
+                let base = (lo / 12 * 12).clamp(MIN_BASE, MAX_BASE);
+                if hi <= base + SPAN {
+                    let unit = (ui.available_width() / 14.5).min(32.0);
+                    let look = |_: Key, n: Option<u8>| KeyLook {
+                        pressed: false,
+                        target: n.is_some_and(|n| t.example.contains(&n)),
+                        flash: None,
+                    };
+                    qwerty_view::draw(ui, base, unit, false, &look);
+                    let lit: Vec<String> = t
+                        .example
+                        .iter()
+                        .map(|&n| match labels_for(n - base).first() {
+                            Some(k) => format!("{} ({k})", note_name(n)),
+                            None => note_name(n),
+                        })
+                        .collect();
+                    let octave =
+                        if base == DEFAULT_BASE { String::new() } else { format!(" with A on {}", note_name(base)) };
+                    ui.weak(format!("Lit{octave}: {}", lit.join(", ")));
+                }
+            }
+            ui.separator();
+            let moved = ui.input(|i| i.key_pressed(Key::ArrowUp) || i.key_pressed(Key::ArrowDown));
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                if self.mode == Mode::Lesson {
+                    let def = self.lesson.def;
+                    let mut here: Vec<usize> = Vec::new();
+                    for line in def.intro.iter().chain(std::iter::once(&def.why)) {
+                        for (_, _, i) in glossary::find(line) {
+                            if !here.contains(&i) {
+                                here.push(i);
+                            }
+                        }
+                    }
+                    ui.strong("In this lesson");
+                    ui.horizontal_wrapped(|ui| {
+                        for i in here {
+                            if ui.selectable_label(i == self.glossary_sel, glossary::TERMS[i].word).clicked() {
+                                pick = Some(i);
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+                ui.strong("All words, A to Z");
+                for i in glossary_order() {
+                    let r = ui.selectable_label(i == self.glossary_sel, glossary::TERMS[i].word);
+                    if i == self.glossary_sel && moved {
+                        r.scroll_to_me(None);
+                    }
+                    if r.clicked() {
+                        pick = Some(i);
+                    }
+                }
+            });
+        });
+        if let Some(i) = pick {
+            self.glossary_sel = i;
+        }
+    }
+
     fn notice_band(&mut self, ui: &mut egui::Ui) {
         let Some(n) = &self.notice else { return };
         let mut dismiss = false;
@@ -740,24 +889,29 @@ impl eframe::App for App {
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
 
         self.check_window(&ctx);
+        if self.show_glossary {
+            self.glossary_panel(ui);
+        }
 
         egui::CentralPanel::default().show(ui, |ui| {
             self.notice_band(ui);
             ui.horizontal(|ui| {
                 ui.label(format!("A plays {}. Left and Right arrow keys move up or down an octave.", note_name(self.base)));
             });
+            let mut term_click = None;
             if aid.hint {
-                match self.last_notes.as_slice() {
-                    [a, b] if a == b => ui.label(format!("Last: {} again.", note_name(*b))),
-                    [a, b] => ui.label(format!(
+                let last = match self.last_notes.as_slice() {
+                    [a, b] if a == b => format!("Last: {} again.", note_name(*b)),
+                    [a, b] => format!(
                         "Last: {}, {} from {}.",
                         note_name(*b),
                         keymap::interval_phrase(*a, *b),
                         note_name(*a)
-                    )),
-                    [a] => ui.label(format!("Last: {}.", note_name(*a))),
-                    _ => ui.label("Try the home row: A S D F G H J K plays C D E F G A B C."),
+                    ),
+                    [a] => format!("Last: {}.", note_name(*a)),
+                    _ => "Try the home row: A S D F G H J K plays C D E F G A B C.".to_string(),
                 };
+                term_click = term_text(ui, &last, &mut HashSet::new(), |t| t).or(term_click);
             }
 
             let avail_before_panel = ui.available_height();
@@ -794,11 +948,14 @@ impl eframe::App for App {
                             // capped height so the staff and keyboards keep their room
                             let max_h = (avail_before_panel * 0.25).max(80.0);
                             egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                                let mut seen = HashSet::new();
                                 for line in self.lesson.def.intro {
-                                    ui.label(*line);
+                                    term_click = term_text(ui, line, &mut seen, |t| t).or(term_click);
                                 }
                                 ui.add_space(4.0);
-                                ui.label(egui::RichText::new(self.lesson.def.why).italics());
+                                let why = self.lesson.def.why;
+                                term_click = term_text(ui, why, &mut seen, |t| t.italics()).or(term_click);
+                                ui.weak("Underlined words: point at one for its meaning, click it (or press Tab) for the glossary.");
                             });
                         }
                     }
@@ -808,7 +965,7 @@ impl eframe::App for App {
                             .text(format!("{} of {}", self.lesson.step, total)),
                     );
                     if !self.lesson.is_done() && aid.hint {
-                        ui.label(self.lesson.step_hint());
+                        term_click = term_text(ui, &self.lesson.step_hint(), &mut HashSet::new(), |t| t).or(term_click);
                     }
                     if let Some(t) = self.lesson.target() {
                         if t < self.base || t > self.base + SPAN {
@@ -931,6 +1088,9 @@ impl eframe::App for App {
                     _ => "the piano",
                 };
                 ui.weak(format!("Make the window taller, or press Ctrl - to shrink everything, to see {what}."));
+            }
+            if let Some(t) = term_click {
+                self.open_term(t);
             }
         });
     }

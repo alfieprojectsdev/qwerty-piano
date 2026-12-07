@@ -31,6 +31,10 @@ pub const C_MAJOR_SCALE: LessonDef = LessonDef {
     notes: &[60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60],
 };
 
+/// Every lesson, in teaching order.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const LESSONS: &[&LessonDef] = &[&C_MAJOR_SCALE];
+
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Correct,
