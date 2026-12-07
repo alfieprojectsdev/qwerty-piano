@@ -18,7 +18,10 @@ use cpal::{BufferSize, FromSample, SampleFormat, SizedSample, StreamConfig, Supp
 pub enum NoteEvent {
     On(u8),
     Off(u8),
+    /// Release every note and lift the sustain pedal.
     AllOff,
+    /// Sustain pedal down (true) or up: while down, released keys keep sounding.
+    Sustain(bool),
     /// Play `count` metronome clicks, `every` apart, starting with the next
     /// buffer. The time each click is written is sent back on `Audio::beats`.
     Clicks { count: u32, every: Duration },
@@ -43,6 +46,8 @@ struct Voice {
     inc: [f32; HARMONICS],
     amp: [f32; HARMONICS],
     decay: [f32; HARMONICS],
+    /// the key is still down (false once its Off arrives, even under sustain)
+    held: bool,
     env: f32,        // master envelope (attack + release)
     attack_inc: f32, // per-sample attack increment
     released: bool,
@@ -77,6 +82,7 @@ impl Voice {
             inc,
             amp,
             decay,
+            held: true,
             env: 0.0,
             attack_inc: 1.0 / (0.003 * sr),
             released: false,
@@ -130,6 +136,7 @@ pub struct Synth {
     sr: f32,
     voices: Vec<Voice>,
     rx: Receiver<NoteEvent>,
+    sustain: bool,
     /// samples rendered so far
     clock: u64,
     clicks: Option<Clicks>,
@@ -144,6 +151,7 @@ impl Synth {
             sr,
             voices: Vec::with_capacity(MAX_VOICES),
             rx,
+            sustain: false,
             clock: 0,
             clicks: None,
             click_pos: None,
@@ -173,13 +181,28 @@ impl Synth {
                 self.voices.push(Voice::new(n, self.sr));
             }
             NoteEvent::Off(n) => {
+                let sustain = self.sustain;
                 for v in self.voices.iter_mut().filter(|v| v.note == n) {
-                    v.released = true;
+                    v.held = false;
+                    // under the pedal the string keeps ringing until the pedal lifts
+                    if !sustain {
+                        v.released = true;
+                    }
                 }
             }
             NoteEvent::AllOff => {
+                self.sustain = false;
                 for v in self.voices.iter_mut() {
+                    v.held = false;
                     v.released = true;
+                }
+            }
+            NoteEvent::Sustain(down) => {
+                self.sustain = down;
+                if !down {
+                    for v in self.voices.iter_mut().filter(|v| !v.held) {
+                        v.released = true;
+                    }
                 }
             }
             NoteEvent::Clicks { count, every } => {
@@ -543,6 +566,31 @@ mod tests {
         }
         assert_eq!(brx.try_iter().count(), 1);
         assert!(buf.iter().all(|v| v.abs() < 1e-6));
+    }
+
+    #[test]
+    fn sustain_keeps_released_notes_until_the_pedal_lifts() {
+        let (tx, rx) = channel();
+        let mut s = Synth::new(48_000.0, rx);
+        let mut buf = vec![0.0; 480];
+        tx.send(NoteEvent::Sustain(true)).unwrap();
+        tx.send(NoteEvent::On(60)).unwrap();
+        tx.send(NoteEvent::Off(60)).unwrap();
+        tx.send(NoteEvent::On(64)).unwrap();
+        s.render(&mut buf);
+        assert!(s.voices.iter().all(|v| !v.released), "pedal down: nothing released");
+        // lifting the pedal releases 60 (key up) but not 64 (still held)
+        tx.send(NoteEvent::Sustain(false)).unwrap();
+        s.render(&mut buf);
+        let r: Vec<(u8, bool)> = s.voices.iter().map(|v| (v.note, v.released)).collect();
+        assert!(r.contains(&(60, true)) && r.contains(&(64, false)), "{r:?}");
+        // AllOff lifts the pedal too
+        tx.send(NoteEvent::Sustain(true)).unwrap();
+        tx.send(NoteEvent::AllOff).unwrap();
+        tx.send(NoteEvent::On(67)).unwrap();
+        tx.send(NoteEvent::Off(67)).unwrap();
+        s.render(&mut buf);
+        assert!(s.voices.iter().filter(|v| v.note == 67).all(|v| v.released));
     }
 
     #[test]
