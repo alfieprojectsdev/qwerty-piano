@@ -353,10 +353,11 @@ fn default_id() -> Option<String> {
     cpal::default_host().default_output_device().and_then(|d| d.id().ok()).map(|i| i.to_string())
 }
 
-/// How often to compare the default device with the one in use. Windows
-/// also reports a switch through the stream's error callback, which wakes
-/// the UI at once; this check is the fallback, and retries when there was
-/// no device at all.
+/// How often to compare the default device with the one in use. The stream
+/// is opened on the endpoint itself, so a switch of the default is noticed
+/// here; a device that goes away also reports through the stream's error
+/// callback, which wakes the UI at once. This check also retries when there
+/// was no device at all.
 pub const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// Least time between two attempts to reopen the same device.
 const RETRY_EVERY: Duration = Duration::from_secs(1);
@@ -459,6 +460,11 @@ impl Output {
             Err(_) => want.is_some() && retry_ok,
         };
         if !reopen {
+            // a quiet failed retry followed by the last device going away:
+            // nothing will be retried, so say sound stopped now
+            if self.audio.is_err() && want.is_none() {
+                return self.tracker.after_open(None, Err(NO_DEVICE), false);
+            }
             return None;
         }
         let from = self.audio.as_ref().ok().map(|a| a.info.device.clone());
