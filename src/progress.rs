@@ -110,6 +110,9 @@ impl Progress {
         p.last_accuracy = accuracy;
         p.best_accuracy = p.best_accuracy.max(accuracy);
         p.last_run_ms = now_ms();
+        // a finished run ends the break, so the next break can drop a level again
+        // even if the clock was set back in between
+        p.last_decay_ms = 0;
         p.level = if !moves_level {
             old
         } else if accuracy >= LEVEL_UP_AT {

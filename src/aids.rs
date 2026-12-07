@@ -63,10 +63,10 @@ pub fn change_text(old: u8, new: u8) -> String {
     let name = LEVEL_NAMES[new.clamp(1, 4) as usize - 1];
     let what = match (old, new) {
         (1, 2) => "the piano picture and the key letters under the notes are hidden. You find the key from the note name now",
-        (2, 3) => "note names are hidden and the target key isn't lit. You read each note from the staff now",
+        (2, 3) => "note names and step hints are hidden and the target key isn't lit. You read each note from the staff now",
         (3, 4) => "the keyboard picture is hidden too. Only the staff is left",
         (2, 1) => "the piano picture and the key letters under the notes are back",
-        (3, 2) => "note names and the lit target key are back",
+        (3, 2) => "note names, step hints and the lit target key are back",
         (4, 3) => "the keyboard picture is back",
         _ => return format!("Next time: {name}."),
     };

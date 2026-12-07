@@ -50,6 +50,24 @@ struct Notice {
 struct Feedback {
     mark: Option<Mark>,
     text: String,
+    /// (played, expected) for a wrong note: its words follow the level shown now
+    wrong: Option<(u8, u8)>,
+}
+
+/// What a wrong note says at a level that says something in words.
+fn wrong_text(says: WrongSays, note: u8, expected: u8) -> String {
+    let n = (expected as i32 - note as i32).unsigned_abs();
+    let dir = if expected > note { "right" } else { "left" };
+    match says {
+        WrongSays::NameAndDirection => format!(
+            "That was {}. The target is {} to the {dir}.",
+            note_name(note),
+            plural(n, "piano key", "piano keys"),
+        ),
+        WrongSays::Name => format!("That was {}.", note_name(note)),
+        WrongSays::NotThatOne => "Not that one.".to_string(),
+        WrongSays::Nothing => String::new(),
+    }
 }
 
 struct App {
@@ -78,6 +96,8 @@ struct App {
     show_intro: bool,
     /// a note about this run's level (back from a break, or picked by hand)
     level_note: Option<String>,
+    /// the level was changed by hand at some point in this run
+    picked_by_hand: bool,
     store: Store,
 }
 
@@ -170,6 +190,7 @@ impl App {
             last_wrong: None,
             show_intro: false,
             level_note: None,
+            picked_by_hand: false,
             store,
         }
     }
@@ -420,7 +441,7 @@ impl App {
             Outcome::Correct => {
                 self.last_wrong = None;
                 self.flashes.push((note, Mark::Check, now));
-                self.feedback = Feedback { mark: Some(Mark::Check), text: format!("Right: {}.", note_name(note)) };
+                self.feedback = Feedback { mark: Some(Mark::Check), text: format!("Right: {}.", note_name(note)), wrong: None };
             }
             Outcome::Finished => {
                 self.flashes.push((note, Mark::Check, now));
@@ -428,7 +449,7 @@ impl App {
                 let secs = self.lesson.elapsed().map(|d| d.as_secs_f32()).unwrap_or(0.0);
                 let acc = self.lesson.accuracy();
                 let earned = self.store.progress.level(self.lesson.def.title);
-                let by_hand = self.run_level != earned;
+                let by_hand = self.picked_by_hand || self.run_level != earned;
                 let (old, new) = self.store.progress.finish_run(self.lesson.def.title, acc, !by_hand);
                 self.store.save_progress();
                 let lvl = if by_hand {
@@ -447,24 +468,14 @@ impl App {
                         plural(secs.round() as u32, "second", "seconds"),
                         plural(self.lesson.mistakes, "wrong note", "wrong notes"),
                     ),
+                    wrong: None,
                 };
             }
             Outcome::Wrong { expected } => {
                 self.last_wrong = Some((note, now));
                 self.flashes.push((note, Mark::Cross, now));
-                let n = (expected as i32 - note as i32).unsigned_abs();
-                let dir = if expected > note { "right" } else { "left" };
-                let text = match aids(self.run_level).wrong {
-                    WrongSays::NameAndDirection => format!(
-                        "That was {}. The target is {} to the {dir}.",
-                        note_name(note),
-                        plural(n, "piano key", "piano keys"),
-                    ),
-                    WrongSays::Name => format!("That was {}.", note_name(note)),
-                    WrongSays::NotThatOne => "Not that one.".to_string(),
-                    WrongSays::Nothing => String::new(),
-                };
-                self.feedback = Feedback { mark: Some(Mark::Cross), text };
+                let text = wrong_text(aids(self.run_level).wrong, note, expected);
+                self.feedback = Feedback { mark: Some(Mark::Cross), text, wrong: Some((note, expected)) };
             }
             Outcome::Ignored => {}
         }
@@ -536,7 +547,11 @@ impl App {
         self.mode = Mode::Lesson;
         self.lesson = Lesson::new(&C_MAJOR_SCALE);
         let title = self.lesson.def.title;
-        self.level_note = None;
+        self.picked_by_hand = false;
+        // a restart keeps the "welcome back" note: the break's drop happens only once
+        if !restarting {
+            self.level_note = None;
+        }
         if let Some((_, new, days)) = self.store.progress.decay(title, progress::now_ms()) {
             self.store.save_progress();
             self.level_note = Some(format!(
@@ -578,7 +593,9 @@ impl App {
             }
             ui.separator();
             ui.label("Aids:");
-            let lvl = if self.mode == Mode::Lesson { &mut self.run_level } else { &mut self.free_level };
+            let in_lesson = self.mode == Mode::Lesson;
+            let lvl = if in_lesson { &mut self.run_level } else { &mut self.free_level };
+            let before = *lvl;
             egui::ComboBox::from_id_salt("lvl")
                 .selected_text(LEVEL_NAMES[*lvl as usize - 1])
                 .show_ui(ui, |ui| {
@@ -592,6 +609,9 @@ impl App {
                      Below 70% brings one back, and so does a break of 7 days or more. \
                      Picking a level here doesn't change the one you've earned.",
                 );
+            if in_lesson && *lvl != before {
+                self.picked_by_hand = true;
+            }
         });
     }
 
@@ -670,7 +690,11 @@ impl App {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(h + 4.0), Sense::hover());
             let color = if m == Mark::Check { theme::ACCENT } else { theme::WRONG };
             theme::mark(ui.painter(), r.center(), h, m, color);
-            let text = self.feedback.text.clone();
+            // a wrong note's words follow the level shown now, not the one it was played at
+            let text = match self.feedback.wrong {
+                Some((note, expected)) if m == Mark::Cross => wrong_text(aids(level).wrong, note, expected),
+                _ => self.feedback.text.clone(),
+            };
             let right = if ui.visuals().dark_mode { Color32::from_rgb(120, 170, 255) } else { theme::ACCENT };
             ui.label(egui::RichText::new(text).color(if m == Mark::Check { right } else { theme::WRONG }));
         });
@@ -752,7 +776,7 @@ impl eframe::App for App {
                         }
                     });
                     let earned = self.store.progress.level(self.lesson.def.title);
-                    if self.run_level != earned {
+                    if self.picked_by_hand || self.run_level != earned {
                         ui.label(format!(
                             "Practising at {} by hand. Runs still count, but won't change your level ({}).",
                             LEVEL_NAMES[self.run_level as usize - 1],
