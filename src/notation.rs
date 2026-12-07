@@ -88,7 +88,7 @@ impl Layout {
         // room down to C2 on the grand staff, more if a note needs it
         let bot_d = if bass { range.map(|(lo, _)| diatonic(lo).0 - 2).unwrap_or(14).min(14) } else { 24 };
         let caption_h = if captions { 28.0 } else { 6.0 };
-        let half = ((height - caption_h) / (top_d - bot_d) as f32).clamp(4.0, 9.0);
+        let half = ((height - caption_h) / (top_d - bot_d) as f32).clamp(4.0, 16.0);
         Layout { half, top_d, bot_d, caption_h }
     }
 

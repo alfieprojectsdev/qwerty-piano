@@ -23,17 +23,19 @@ The screen splits its height between the staff, the keyboard picture and the pia
 
 ## Modes
 - **Free play**: shows each note you play and the interval from the previous one.
-- **Lesson: C major scale**: play the green key; wrong notes flash red with a hint, progress bar, accuracy and time at the end.
+- **Lesson: C major scale**: play the blue key; wrong notes flash orange with a cross and a hint, progress bar, accuracy and time at the end.
 
 ## Scaffolding levels
 | Level | Shows |
 |---|---|
-| 1 Guided | QWERTY keyboard picture, piano with key labels, green target key, note names + key letters under the staff, step hints |
-| 2 Assisted | piano with labels and target, note names under the staff |
-| 3 Reading | staff + unlabelled piano; wrong-note feedback no longer names the answer |
-| 4 Notation only | staff only |
+| 1 Guided | QWERTY picture with note names and the target lit, piano picture with labels, note names + key letters under the staff, step hints; a wrong note says what it was and which way to go |
+| 2 Assisted | QWERTY picture with note names and the target lit, note names under the staff, step hints; a wrong note says what it was |
+| 3 Reading | staff + QWERTY picture with key letters only (no names, no target); a wrong note says "Not that one." |
+| 4 Notation only | staff only; a wrong note shows on the staff only |
 
-Each lesson remembers its level. Finishing a run at >= 90% accuracy drops one layer of aids; under 70% brings one back (thresholds are a first guess). The dropdown overrides it for the current run. Enter restarts a lesson.
+The QWERTY picture outlasts the piano picture because the computer keyboard is the instrument here. The staff grows as the pictures go away.
+
+Each lesson remembers its level. Finishing a run at >= 90% accuracy drops one layer of aids; under 70% brings one back (thresholds are a first guess). A lesson not played for 7 days or more starts one level lower, once per break, and says so. The dropdown overrides the level for the current run; such a run is recorded but doesn't change the earned level. Enter restarts a lesson.
 
 ## Fonts
 Clefs and sharps use a renamed subset of the Bravura music font (SIL Open Font License); see `assets/fonts/`.

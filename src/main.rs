@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod aids;
 mod audio;
 mod delay;
 mod keymap;
@@ -17,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Key, Sense, Vec2};
 
+use aids::{aids, WrongSays, LEVEL_NAMES};
 use audio::{Change, NoteEvent, Output};
 use keymap::{labels_for, note_name, offset_for, DEFAULT_BASE, MAX_BASE, MIN_BASE, SPAN};
 use keys::KeyLook;
@@ -48,6 +50,24 @@ struct Notice {
 struct Feedback {
     mark: Option<Mark>,
     text: String,
+    /// (played, expected) for a wrong note: its words follow the level shown now
+    wrong: Option<(u8, u8)>,
+}
+
+/// What a wrong note says at a level that says something in words.
+fn wrong_text(says: WrongSays, note: u8, expected: u8) -> String {
+    let n = (expected as i32 - note as i32).unsigned_abs();
+    let dir = if expected > note { "right" } else { "left" };
+    match says {
+        WrongSays::NameAndDirection => format!(
+            "That was {}. The target is {} to the {dir}.",
+            note_name(note),
+            plural(n, "piano key", "piano keys"),
+        ),
+        WrongSays::Name => format!("That was {}.", note_name(note)),
+        WrongSays::NotThatOne => "Not that one.".to_string(),
+        WrongSays::Nothing => String::new(),
+    }
 }
 
 struct App {
@@ -74,31 +94,11 @@ struct App {
     last_wrong: Option<(u8, Instant)>,
     /// the lesson's "About" card; F1 toggles it
     show_intro: bool,
+    /// a note about this run's level (back from a break, or picked by hand)
+    level_note: Option<String>,
+    /// the level was changed by hand at some point in this run
+    picked_by_hand: bool,
     store: Store,
-}
-
-/// What each scaffolding level shows. Aids are removed one layer at a time
-/// as the learner masters a lesson.
-struct Aids {
-    qwerty: bool,
-    piano: bool,
-    piano_labels: bool,
-    target_on_keys: bool,
-    staff_names: bool,
-    staff_keys: bool,
-}
-
-pub const LEVEL_NAMES: [&str; 4] = ["1 Guided", "2 Assisted", "3 Reading", "4 Notation only"];
-
-fn aids(level: u8) -> Aids {
-    Aids {
-        qwerty: level <= 1,
-        piano: level <= 3,
-        piano_labels: level <= 2,
-        target_on_keys: level <= 2,
-        staff_names: level <= 2,
-        staff_keys: level <= 1,
-    }
 }
 
 /// Heights for the three pictures, given the space left under the lesson panel.
@@ -119,7 +119,13 @@ const PIANO_MAX: f32 = 260.0;
 /// QWERTY picture shrinks; the staff (the thing being learned) never drops.
 fn plan_layout(avail: f32, width: f32, qwerty: bool, piano: bool, bass: bool, captions: bool, range: Option<(u8, u8)>) -> Plan {
     let staff_min = notation::Layout::fit(0.0, bass, captions, range).height();
-    let staff_max = if bass { STAFF_MAX_GRAND } else { STAFF_MAX_TREBLE };
+    // fewer pictures, bigger staff: the notes grow as the aids go away
+    let grow = match (qwerty, piano) {
+        (true, true) => 1.0,
+        (false, false) => 1.8,
+        _ => 1.3,
+    };
+    let staff_max = grow * if bass { STAFF_MAX_GRAND } else { STAFF_MAX_TREBLE };
     let q_min = qwerty_view::height_for(qwerty_view::MIN_UNIT);
     let (ws, wq) = match (qwerty, piano) {
         (true, true) => (0.38, 0.32),
@@ -183,6 +189,8 @@ impl App {
             last_press: None,
             last_wrong: None,
             show_intro: false,
+            level_note: None,
+            picked_by_hand: false,
             store,
         }
     }
@@ -433,19 +441,21 @@ impl App {
             Outcome::Correct => {
                 self.last_wrong = None;
                 self.flashes.push((note, Mark::Check, now));
-                self.feedback = Feedback { mark: Some(Mark::Check), text: format!("Right: {}.", note_name(note)) };
+                self.feedback = Feedback { mark: Some(Mark::Check), text: format!("Right: {}.", note_name(note)), wrong: None };
             }
             Outcome::Finished => {
                 self.flashes.push((note, Mark::Check, now));
                 self.last_wrong = None;
                 let secs = self.lesson.elapsed().map(|d| d.as_secs_f32()).unwrap_or(0.0);
                 let acc = self.lesson.accuracy();
-                let (old, new) = self.store.progress.finish_run(self.lesson.def.title, acc);
+                let earned = self.store.progress.level(self.lesson.def.title);
+                let by_hand = self.picked_by_hand || self.run_level != earned;
+                let (old, new) = self.store.progress.finish_run(self.lesson.def.title, acc, !by_hand);
                 self.store.save_progress();
-                let lvl = if new > old {
-                    format!("Next run uses fewer aids: {}.", LEVEL_NAMES[new as usize - 1])
-                } else if new < old {
-                    format!("Next run brings back some aids: {}.", LEVEL_NAMES[new as usize - 1])
+                let lvl = if by_hand {
+                    format!("Picked by hand, so the level stays at {}.", LEVEL_NAMES[new as usize - 1])
+                } else if new != old {
+                    aids::change_text(old, new)
                 } else if new as usize == LEVEL_NAMES.len() {
                     format!("You are on the last level: {}.", LEVEL_NAMES[new as usize - 1])
                 } else {
@@ -458,21 +468,14 @@ impl App {
                         plural(secs.round() as u32, "second", "seconds"),
                         plural(self.lesson.mistakes, "wrong note", "wrong notes"),
                     ),
+                    wrong: None,
                 };
             }
             Outcome::Wrong { expected } => {
                 self.last_wrong = Some((note, now));
                 self.flashes.push((note, Mark::Cross, now));
-                let n = (expected as i32 - note as i32).unsigned_abs();
-                let dir = if expected > note { "right" } else { "left" };
-                self.feedback = Feedback {
-                    mark: Some(Mark::Cross),
-                    text: format!(
-                        "That was {}. The target is {} to the {dir}.",
-                        note_name(note),
-                        plural(n, "piano key", "piano keys"),
-                    ),
-                };
+                let text = wrong_text(aids(self.run_level).wrong, note, expected);
+                self.feedback = Feedback { mark: Some(Mark::Cross), text, wrong: Some((note, expected)) };
             }
             Outcome::Ignored => {}
         }
@@ -543,7 +546,21 @@ impl App {
         let restarting = self.mode == Mode::Lesson;
         self.mode = Mode::Lesson;
         self.lesson = Lesson::new(&C_MAJOR_SCALE);
-        self.run_level = self.store.progress.level(self.lesson.def.title);
+        let title = self.lesson.def.title;
+        self.picked_by_hand = false;
+        // a restart keeps the "welcome back" note: the break's drop happens only once
+        if !restarting {
+            self.level_note = None;
+        }
+        if let Some((_, new, days)) = self.store.progress.decay(title, progress::now_ms()) {
+            self.store.save_progress();
+            self.level_note = Some(format!(
+                "Welcome back. It's been {days} days, so one aid is back for now: {}. \
+                 Reading fades a little without practice; a good run takes the aid away again.",
+                LEVEL_NAMES[new as usize - 1]
+            ));
+        }
+        self.run_level = self.store.progress.level(title);
         // open the About card automatically until the lesson has been finished once;
         // a restart keeps whatever the learner chose with F1
         if !restarting {
@@ -576,7 +593,9 @@ impl App {
             }
             ui.separator();
             ui.label("Aids:");
-            let lvl = if self.mode == Mode::Lesson { &mut self.run_level } else { &mut self.free_level };
+            let in_lesson = self.mode == Mode::Lesson;
+            let lvl = if in_lesson { &mut self.run_level } else { &mut self.free_level };
+            let before = *lvl;
             egui::ComboBox::from_id_salt("lvl")
                 .selected_text(LEVEL_NAMES[*lvl as usize - 1])
                 .show_ui(ui, |ui| {
@@ -587,8 +606,12 @@ impl App {
                 .response
                 .on_hover_text(
                     "In a lesson this is set by how well you play. Finish a run with 90% right to drop one aid. \
-                     Below 70% brings one back.",
+                     Below 70% brings one back, and so does a break of 7 days or more. \
+                     Picking a level here doesn't change the one you've earned.",
                 );
+            if in_lesson && *lvl != before {
+                self.picked_by_hand = true;
+            }
         });
     }
 
@@ -658,15 +681,19 @@ impl App {
                 ui.label("");
                 return;
             };
+            if m == Mark::Cross && aids(level).wrong == WrongSays::Nothing {
+                // Notation only: the wrong note shows on the staff, nothing here
+                ui.label("");
+                return;
+            }
             let h = ui.text_style_height(&egui::TextStyle::Body);
             let (r, _) = ui.allocate_exact_size(Vec2::splat(h + 4.0), Sense::hover());
             let color = if m == Mark::Check { theme::ACCENT } else { theme::WRONG };
             theme::mark(ui.painter(), r.center(), h, m, color);
-            let text = if level >= 3 && m == Mark::Cross {
-                // at higher levels don't name the answer, just say it was wrong
-                "Not quite. Read the highlighted note again.".to_string()
-            } else {
-                self.feedback.text.clone()
+            // a wrong note's words follow the level shown now, not the one it was played at
+            let text = match self.feedback.wrong {
+                Some((note, expected)) if m == Mark::Cross => wrong_text(aids(level).wrong, note, expected),
+                _ => self.feedback.text.clone(),
             };
             let right = if ui.visuals().dark_mode { Color32::from_rgb(120, 170, 255) } else { theme::ACCENT };
             ui.label(egui::RichText::new(text).color(if m == Mark::Check { right } else { theme::WRONG }));
@@ -719,7 +746,7 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.label(format!("A plays {}. Left and Right arrow keys move up or down an octave.", note_name(self.base)));
             });
-            if level <= 2 {
+            if aid.hint {
                 match self.last_notes.as_slice() {
                     [a, b] if a == b => ui.label(format!("Last: {} again.", note_name(*b))),
                     [a, b] => ui.label(format!(
@@ -748,6 +775,16 @@ impl eframe::App for App {
                             ));
                         }
                     });
+                    let earned = self.store.progress.level(self.lesson.def.title);
+                    if self.picked_by_hand || self.run_level != earned {
+                        ui.label(format!(
+                            "Practising at {} by hand. Runs still count, but won't change your level ({}).",
+                            LEVEL_NAMES[self.run_level as usize - 1],
+                            LEVEL_NAMES[earned as usize - 1]
+                        ));
+                    } else if let Some(n) = &self.level_note {
+                        ui.label(n);
+                    }
                     if level <= 2 {
                         let label = if self.show_intro { "Hide lesson notes (F1)" } else { "About this lesson (F1)" };
                         if ui.button(label).clicked() {
@@ -770,7 +807,7 @@ impl eframe::App for App {
                         egui::ProgressBar::new(self.lesson.step as f32 / total as f32)
                             .text(format!("{} of {}", self.lesson.step, total)),
                     );
-                    if !self.lesson.is_done() && level <= 2 {
+                    if !self.lesson.is_done() && aid.hint {
                         ui.label(self.lesson.step_hint());
                     }
                     if let Some(t) = self.lesson.target() {
@@ -873,7 +910,7 @@ impl eframe::App for App {
                     target: note.is_some() && note == target,
                     flash: note.and_then(|n| self.flash_for(n, now)),
                 };
-                qwerty_view::draw(ui, self.base, unit, &look);
+                qwerty_view::draw(ui, self.base, unit, aid.qwerty_names, &look);
             }
             if let Some(h) = plan.piano {
                 ui.add_space(GAP);
@@ -939,7 +976,18 @@ mod tests {
     #[test]
     fn staff_alone_never_exceeds_its_max() {
         let p = plan_layout(2000.0, 1200.0, false, false, false, true, None);
-        assert!(p.staff <= STAFF_MAX_TREBLE);
+        assert!(p.staff <= 1.8 * STAFF_MAX_TREBLE);
+    }
+
+    #[test]
+    fn staff_grows_as_pictures_go() {
+        let both = plan_layout(800.0, 1500.0, true, true, false, true, None).staff;
+        let one = plan_layout(800.0, 1500.0, true, false, false, true, None).staff;
+        let none = plan_layout(800.0, 1500.0, false, false, false, false, None).staff;
+        assert!(both < one && one < none, "{both} {one} {none}");
+        // and the staff drawing really gets bigger, not just its box
+        let lay = |h| notation::Layout::fit(h, false, false, None).height();
+        assert!(lay(none) > lay(both) + 50.0);
     }
 
     #[test]

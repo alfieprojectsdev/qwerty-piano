@@ -54,6 +54,9 @@ pub struct LessonProgress {
     pub best_accuracy: f32,
     pub last_accuracy: f32,
     pub last_run_ms: u64,
+    /// when the level last dropped for a long break (so one break drops it once)
+    #[serde(default)]
+    pub last_decay_ms: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Default)]
@@ -66,21 +69,53 @@ pub struct Progress {
 /// below 70% -> bring one back.
 pub const LEVEL_UP_AT: f32 = 90.0;
 pub const LEVEL_DOWN_BELOW: f32 = 70.0;
+/// A lesson not played for this many days starts one level lower (Alfie's
+/// choice): reading fades without practice, and one level back is cheap to regain.
+pub const DECAY_AFTER_DAYS: u64 = 7;
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 impl Progress {
     pub fn level(&self, lesson: &str) -> u8 {
         self.lessons.get(lesson).map(|p| p.level).unwrap_or(1).clamp(1, 4)
     }
 
-    /// Record a finished run; returns (old level, new level).
-    pub fn finish_run(&mut self, lesson: &str, accuracy: f32) -> (u8, u8) {
+    /// After a break of `DECAY_AFTER_DAYS` or more, drop the lesson one level,
+    /// once per break. Returns (old level, new level, days since the last run)
+    /// when it dropped.
+    pub fn decay(&mut self, lesson: &str, now: u64) -> Option<(u8, u8, u64)> {
+        let p = self.lessons.get_mut(lesson)?;
+        if p.runs == 0 || p.last_run_ms == 0 || p.last_decay_ms >= p.last_run_ms {
+            return None;
+        }
+        let days = now.saturating_sub(p.last_run_ms) / DAY_MS;
+        if days < DECAY_AFTER_DAYS {
+            return None;
+        }
+        p.last_decay_ms = now;
+        let old = p.level.clamp(1, 4);
+        if old == 1 {
+            return None;
+        }
+        p.level = old - 1;
+        Some((old, p.level, days))
+    }
+
+    /// Record a finished run; returns (old level, new level). With
+    /// `moves_level` false (the learner picked the level by hand) the run is
+    /// recorded but the level stays.
+    pub fn finish_run(&mut self, lesson: &str, accuracy: f32, moves_level: bool) -> (u8, u8) {
         let p = self.lessons.entry(lesson.to_string()).or_insert(LessonProgress { level: 1, ..Default::default() });
         let old = p.level.clamp(1, 4);
         p.runs += 1;
         p.last_accuracy = accuracy;
         p.best_accuracy = p.best_accuracy.max(accuracy);
         p.last_run_ms = now_ms();
-        p.level = if accuracy >= LEVEL_UP_AT {
+        // a finished run ends the break, so the next break can drop a level again
+        // even if the clock was set back in between
+        p.last_decay_ms = 0;
+        p.level = if !moves_level {
+            old
+        } else if accuracy >= LEVEL_UP_AT {
             (old + 1).min(4)
         } else if accuracy < LEVEL_DOWN_BELOW {
             old.saturating_sub(1).max(1)
@@ -175,15 +210,38 @@ mod tests {
     fn levels_move_with_accuracy() {
         let mut p = Progress::default();
         assert_eq!(p.level("x"), 1);
-        assert_eq!(p.finish_run("x", 95.0), (1, 2));
-        assert_eq!(p.finish_run("x", 80.0), (2, 2));
-        assert_eq!(p.finish_run("x", 50.0), (2, 1));
-        assert_eq!(p.finish_run("x", 50.0), (1, 1));
+        assert_eq!(p.finish_run("x", 95.0, true), (1, 2));
+        assert_eq!(p.finish_run("x", 80.0, true), (2, 2));
+        assert_eq!(p.finish_run("x", 50.0, true), (2, 1));
+        assert_eq!(p.finish_run("x", 50.0, true), (1, 1));
         for _ in 0..10 {
-            p.finish_run("x", 100.0);
+            p.finish_run("x", 100.0, true);
         }
         assert_eq!(p.level("x"), 4);
         assert_eq!(p.lessons["x"].runs, 14);
+        // picked by hand: recorded, level stays
+        assert_eq!(p.finish_run("x", 10.0, false), (4, 4));
+        assert_eq!(p.lessons["x"].runs, 15);
+    }
+
+    #[test]
+    fn long_break_drops_one_level_once() {
+        let mut p = Progress::default();
+        assert_eq!(p.decay("x", 0), None);
+        p.finish_run("x", 95.0, true);
+        p.finish_run("x", 95.0, true);
+        let last = p.lessons["x"].last_run_ms;
+        assert_eq!(p.decay("x", last + 6 * DAY_MS), None);
+        assert_eq!(p.decay("x", last + 9 * DAY_MS), Some((3, 2, 9)));
+        // same break, lesson started again without finishing a run: no second drop
+        assert_eq!(p.decay("x", last + 20 * DAY_MS), None);
+        assert_eq!(p.level("x"), 2);
+        // a run after the break, then another break: drops again
+        p.finish_run("x", 80.0, true);
+        // (the test's clock ran ahead above; put this run after that break)
+        p.lessons.get_mut("x").unwrap().last_run_ms = last + 21 * DAY_MS;
+        let last = last + 21 * DAY_MS;
+        assert_eq!(p.decay("x", last + 7 * DAY_MS), Some((2, 1, 7)));
     }
 
     #[test]
@@ -196,7 +254,7 @@ mod tests {
                 target: 60, played: 62, correct: false, dt_ms: None,
                 output: Some("Speakers".into()), delay_ms: Some(31.0),
             });
-            s.progress.finish_run("L", 100.0);
+            s.progress.finish_run("L", 100.0, true);
             s.save_progress();
             s.settings.zoom = 1.25;
             s.settings.delay_ms.insert("Headphones (BT)".into(), 212.0);
