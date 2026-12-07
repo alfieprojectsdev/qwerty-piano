@@ -85,6 +85,9 @@ pub const G_CLEF: char = '\u{E050}';
 pub const F_CLEF: char = '\u{E062}';
 pub const SHARP: char = '\u{E262}';
 
+/// WRONG darkened for text on the light staff paper (4.5:1 there).
+pub const WRONG_INK: Color32 = Color32::from_rgb(170, 70, 0);
+
 /// WCAG relative-luminance contrast ratio between two colours.
 #[cfg(test)]
 pub fn contrast(a: Color32, b: Color32) -> f32 {
@@ -119,6 +122,11 @@ mod tests {
         for c in [ACCENT, WRONG, DONE, INK] {
             assert!(contrast(c, paper) >= 3.0, "{c:?}");
         }
+    }
+
+    #[test]
+    fn wrong_captions_are_readable_on_the_staff() {
+        assert!(contrast(WRONG_INK, Color32::from_gray(245)) >= 4.5);
     }
 
     #[test]

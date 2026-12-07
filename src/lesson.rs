@@ -48,13 +48,23 @@ pub struct Lesson {
     pub step: usize,
     pub correct: u32,
     pub mistakes: u32,
+    /// wrong notes played at each step, in order
+    pub misses: Vec<Vec<u8>>,
     started: Option<Instant>,
     finished_after: Option<Duration>,
 }
 
 impl Lesson {
     pub fn new(def: &'static LessonDef) -> Self {
-        Lesson { def, step: 0, correct: 0, mistakes: 0, started: None, finished_after: None }
+        Lesson {
+            def,
+            step: 0,
+            correct: 0,
+            mistakes: 0,
+            misses: vec![Vec::new(); def.notes.len()],
+            started: None,
+            finished_after: None,
+        }
     }
 
     pub fn target(&self) -> Option<u8> {
@@ -79,13 +89,23 @@ impl Lesson {
             }
         } else {
             self.mistakes += 1;
+            self.misses[self.step].push(note);
             Outcome::Wrong { expected: t }
         }
     }
 
+    /// Steps played right on the first press.
+    pub fn first_try(&self) -> u32 {
+        self.misses[..self.step.min(self.misses.len())].iter().filter(|m| m.is_empty()).count() as u32
+    }
+
+    /// Percent of the steps played so far that were right first time. Only
+    /// the first press of a step counts (UX doc): hunting around for a key
+    /// after a miss shouldn't pile up extra penalty, and one number then
+    /// means the same thing on the results line and for the level.
     pub fn accuracy(&self) -> f32 {
-        let total = self.correct + self.mistakes;
-        if total == 0 { 100.0 } else { 100.0 * self.correct as f32 / total as f32 }
+        let done = self.step.min(self.misses.len());
+        if done == 0 { 100.0 } else { 100.0 * self.first_try() as f32 / done as f32 }
     }
 
     pub fn elapsed(&self) -> Option<Duration> {
@@ -129,6 +149,20 @@ mod tests {
     }
 
     #[test]
+    fn only_the_first_press_of_a_step_counts() {
+        let mut l = Lesson::new(&C_MAJOR_SCALE);
+        for wrong in [61, 63, 65] {
+            l.play(wrong);
+        }
+        for &n in C_MAJOR_SCALE.notes {
+            l.play(n);
+        }
+        // three misses on one step cost that one step only
+        assert_eq!(l.first_try(), 14);
+        assert!((l.accuracy() - 100.0 * 14.0 / 15.0).abs() < 0.01);
+    }
+
+    #[test]
     fn scoring() {
         let mut l = Lesson::new(&C_MAJOR_SCALE);
         assert_eq!(l.play(61), Outcome::Wrong { expected: 60 });
@@ -142,7 +176,9 @@ mod tests {
         assert_eq!(last, Outcome::Finished);
         assert!(l.is_done());
         assert_eq!(l.mistakes, 1);
-        assert!((l.accuracy() - 100.0 * 15.0 / 16.0).abs() < 0.01);
+        assert_eq!(l.first_try(), 14);
+        assert_eq!(l.misses[0], vec![61]);
+        assert!((l.accuracy() - 100.0 * 14.0 / 15.0).abs() < 0.01);
         assert_eq!(l.play(60), Outcome::Ignored);
     }
 }

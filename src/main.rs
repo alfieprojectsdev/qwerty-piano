@@ -11,6 +11,7 @@ mod notation;
 mod piano_view;
 mod progress;
 mod qwerty_view;
+mod stats;
 mod theme;
 mod winkeys;
 
@@ -46,6 +47,14 @@ struct Notice {
     error: bool,
     /// offer the delay check (the device hasn't been checked)
     offer_check: bool,
+}
+
+/// The Results screen after a finished run.
+struct Results {
+    verdict: String,
+    level: String,
+    secs: u32,
+    week: stats::Week,
 }
 
 #[derive(Default)]
@@ -109,6 +118,8 @@ struct App {
     peeked_step: bool,
     /// steps in this run that needed a peek
     peek_steps: u32,
+    /// shown after a finished run, until Repeat or Done
+    results: Option<Results>,
     store: Store,
 }
 
@@ -254,6 +265,7 @@ impl App {
             sustain: false,
             peeked_step: false,
             peek_steps: 0,
+            results: None,
             show_glossary: false,
             glossary_sel: 0,
             store,
@@ -535,17 +547,16 @@ impl App {
                 } else if new as usize == LEVEL_NAMES.len() {
                     format!("You are on the last level: {}.", LEVEL_NAMES[new as usize - 1])
                 } else {
-                    format!("Get {:.0}% right to drop an aid.", progress::LEVEL_UP_AT)
+                    format!("Get {:.0}% right first time to drop an aid.", progress::LEVEL_UP_AT)
                 };
-                self.feedback = Feedback {
-                    mark: Some(Mark::Check),
-                    text: format!(
-                        "Done in {}, {} ({acc:.0}% right). {lvl} Press Enter to go again.",
-                        plural(secs.round() as u32, "second", "seconds"),
-                        plural(self.lesson.mistakes, "wrong note", "wrong notes"),
-                    ),
-                    wrong: None,
-                };
+                let total = self.lesson.def.notes.len() as u32;
+                self.results = Some(Results {
+                    verdict: format!("{} of {total} right first time.", self.lesson.first_try()),
+                    level: lvl,
+                    secs: secs.round() as u32,
+                    week: stats::load_week(self.store.dir(), now_ms()),
+                });
+                self.feedback = Feedback::default();
             }
             Outcome::Wrong { expected } => {
                 self.last_wrong = Some((note, now));
@@ -589,6 +600,10 @@ impl App {
                     (Key::ArrowLeft, true) => self.shift_octave(-1),
                     (Key::ArrowRight, true) => self.shift_octave(1),
                     (Key::Enter, true) if !repeat && self.mode == Mode::Lesson => self.start_lesson(),
+                    // Escape acts only on the Results screen, never during a run
+                    (Key::Escape, true) if !repeat && self.mode == Mode::Lesson && self.results.is_some() => {
+                        self.leave_results()
+                    }
                     (Key::Space, true) if !repeat => {
                         self.sustain = true;
                         self.send(NoteEvent::Sustain(true));
@@ -640,6 +655,7 @@ impl App {
         self.picked_by_hand = false;
         self.peeked_step = false;
         self.peek_steps = 0;
+        self.results = None;
         // a restart keeps the "welcome back" note: the break's drop happens only once
         if !restarting {
             self.level_note = None;
@@ -677,8 +693,7 @@ impl App {
             ui.heading("QWERTY Piano");
             ui.separator();
             if ui.selectable_label(self.mode == Mode::FreePlay, "Free play").clicked() {
-                self.release_all();
-                self.mode = Mode::FreePlay;
+                self.leave_results();
             }
             if ui.selectable_label(self.mode == Mode::Lesson, "Lesson: C major scale").clicked() {
                 self.start_lesson();
@@ -840,6 +855,93 @@ impl App {
         }
     }
 
+    /// After a run: the verdict, the run on the staff with each miss shown,
+    /// what to do next, and this week's numbers.
+    fn results_view(&mut self, ui: &mut egui::Ui) {
+        let Some(r) = &self.results else { return };
+        let mut again = false;
+        let mut done = false;
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new(&r.verdict).size(26.0).strong());
+        ui.label(egui::RichText::new(&r.level).size(19.0));
+        ui.weak(format!(
+            "Took {}. Only the first press of each note counts: finding it after a miss is part of learning.",
+            plural(r.secs, "second", "seconds")
+        ));
+        ui.add_space(GAP);
+
+        // the run again: misses in orange, with the note actually played beside it
+        let notes = self.lesson.def.notes;
+        let misses = &self.lesson.misses;
+        let mut all: Vec<u8> = notes.to_vec();
+        all.extend(misses.iter().filter_map(|m| m.first().copied()));
+        let bass = notation::needs_bass(notes);
+        let range = notes.iter().copied().min().zip(notes.iter().copied().max());
+        let lay = notation::Layout::fit(STAFF_MAX_TREBLE, bass, true, range);
+        let cols = lay.columns(ui.available_width());
+        let mut staff = Vec::new();
+        for (col, (&n, m)) in notes.iter().zip(misses).enumerate().take(cols) {
+            match m.first() {
+                None => staff.push(StaffNote { midi: n, state: State::Played, caption: note_name(n), col }),
+                Some(&w) => {
+                    staff.push(StaffNote { midi: n, state: State::Missed, caption: note_name(n), col });
+                    staff.push(StaffNote { midi: w, state: State::Wrong, caption: String::new(), col });
+                }
+            }
+        }
+        notation::draw(ui, &staff, &lay, bass);
+        if misses.iter().any(|m| !m.is_empty()) {
+            ui.weak("Orange name: missed on the first press. The crossed note beside it is what was played.");
+        }
+        ui.add_space(GAP);
+
+        ui.horizontal(|ui| {
+            again = ui.button(egui::RichText::new("Repeat (Enter)").size(18.0)).clicked();
+            done = ui.button(egui::RichText::new("Done for today (Esc)").size(18.0)).clicked();
+        });
+        ui.add_space(GAP);
+
+        let w = &r.week;
+        ui.group(|ui| {
+            ui.strong("This week");
+            ui.label(format!(
+                "{} of practice over {}. The lesson plan asks for about {} hours a week.",
+                plural(w.minutes, "minute", "minutes"),
+                plural(w.sessions, "session", "sessions"),
+                stats::WEEKLY_PLAN_MIN / 60
+            ));
+            if w.missed.is_empty() {
+                ui.label("No missed notes this week.");
+            } else {
+                let list: Vec<String> = w
+                    .missed
+                    .iter()
+                    .map(|&(n, times)| {
+                        let key = n
+                            .checked_sub(DEFAULT_BASE)
+                            .filter(|o| *o <= SPAN)
+                            .and_then(|o| labels_for(o).first().copied())
+                            .map(|k| format!(", key {k}"))
+                            .unwrap_or_default();
+                        format!("{} ({}{key})", note_name(n), plural(times, "time", "times"))
+                    })
+                    .collect();
+                ui.label(format!("Missed most on the first press: {}.", list.join("; ")));
+            }
+        });
+        if again {
+            self.start_lesson();
+        } else if done {
+            self.leave_results();
+        }
+    }
+
+    fn leave_results(&mut self) {
+        self.results = None;
+        self.release_all();
+        self.mode = Mode::FreePlay;
+    }
+
     fn notice_band(&mut self, ui: &mut egui::Ui) {
         let Some(n) = &self.notice else { return };
         let mut dismiss = false;
@@ -952,6 +1054,10 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().show(ui, |ui| {
             self.notice_band(ui);
+            if self.mode == Mode::Lesson && self.results.is_some() {
+                egui::ScrollArea::vertical().show(ui, |ui| self.results_view(ui));
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.label(format!("A plays {}. Left and Right arrow keys move up or down an octave.", note_name(self.base)));
                 if peek {
