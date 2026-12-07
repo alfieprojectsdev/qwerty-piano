@@ -70,7 +70,6 @@ pub fn interval_name(from: u8, to: u8) -> String {
     let dir = if to > from { " up" } else if to < from { " down" } else { "" };
     let base = match d {
         0..=12 => N[d as usize].to_string(),
-        _ if d % 12 == 0 && d / 12 == 1 => "octave".to_string(),
         _ if d % 12 == 0 => format!("{} octaves", d / 12),
         _ if d / 12 == 1 => format!("{} plus an octave", N[(d % 12) as usize]),
         _ => format!("{} plus {} octaves", N[(d % 12) as usize], d / 12),

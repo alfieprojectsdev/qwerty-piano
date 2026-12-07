@@ -25,6 +25,8 @@ use theme::Mark;
 
 /// How long the check / cross stays on a key after a press.
 const FLASH: Duration = Duration::from_millis(500);
+/// How long a wrong note stays on the staff next to the current one.
+const WRONG_GHOST: Duration = Duration::from_millis(1200);
 
 #[derive(PartialEq)]
 enum Mode {
@@ -102,10 +104,10 @@ const PIANO_MAX: f32 = 260.0;
 /// Share the height between staff, QWERTY picture and piano so all of them
 /// fit. When there isn't room for everything the piano goes first, then the
 /// QWERTY picture shrinks; the staff (the thing being learned) never drops.
-fn plan_layout(avail: f32, width: f32, qwerty: bool, piano: bool, bass: bool, captions: bool) -> Plan {
-    let staff_min = notation::Layout::fit(0.0, bass, captions).height();
+fn plan_layout(avail: f32, width: f32, qwerty: bool, piano: bool, bass: bool, captions: bool, highest: Option<u8>) -> Plan {
+    let staff_min = notation::Layout::fit(0.0, bass, captions, highest).height();
     let staff_max = if bass { STAFF_MAX_GRAND } else { STAFF_MAX_TREBLE };
-    let q_min = qwerty_view::height_for(qwerty_view::unit_for(0.0, 0.0));
+    let q_min = qwerty_view::height_for(qwerty_view::MIN_UNIT);
     let (ws, wq) = match (qwerty, piano) {
         (true, true) => (0.38, 0.32),
         (true, false) => (0.55, 0.45),
@@ -221,13 +223,16 @@ impl App {
                     format!("Next run uses fewer aids: {}.", LEVEL_NAMES[new as usize - 1])
                 } else if new < old {
                     format!("Next run brings back some aids: {}.", LEVEL_NAMES[new as usize - 1])
+                } else if new as usize == LEVEL_NAMES.len() && acc >= progress::LEVEL_UP_AT {
+                    format!("You are on the last level: {}.", LEVEL_NAMES[new as usize - 1])
                 } else {
                     format!("Get {:.0}% right to drop an aid.", progress::LEVEL_UP_AT)
                 };
                 self.feedback = Feedback {
                     mark: Some(Mark::Check),
                     text: format!(
-                        "Done in {secs:.0} seconds, {} ({acc:.0}% right). {lvl} Press Enter to go again.",
+                        "Done in {}, {} ({acc:.0}% right). {lvl} Press Enter to go again.",
+                        plural(secs.round() as u32, "second", "seconds"),
                         plural(self.lesson.mistakes, "wrong note", "wrong notes"),
                     ),
                 };
@@ -299,11 +304,15 @@ impl App {
 
     fn start_lesson(&mut self) {
         self.release_all();
+        let restarting = self.mode == Mode::Lesson;
         self.mode = Mode::Lesson;
         self.lesson = Lesson::new(&C_MAJOR_SCALE);
         self.run_level = self.store.progress.level(self.lesson.def.title);
-        // open the About card automatically until the lesson has been finished once
-        self.show_intro = self.store.progress.lessons.get(self.lesson.def.title).map(|p| p.runs == 0).unwrap_or(true);
+        // open the About card automatically until the lesson has been finished once;
+        // a restart keeps whatever the learner chose with F1
+        if !restarting {
+            self.show_intro = self.store.progress.lessons.get(self.lesson.def.title).map(|p| p.runs == 0).unwrap_or(true);
+        }
         self.base = DEFAULT_BASE;
         self.feedback = Feedback::default();
         self.last_press = None;
@@ -389,7 +398,8 @@ impl App {
             } else {
                 self.feedback.text.clone()
             };
-            ui.label(egui::RichText::new(text).color(if m == Mark::Check { Color32::from_rgb(120, 170, 255) } else { theme::WRONG }));
+            let right = if ui.visuals().dark_mode { Color32::from_rgb(120, 170, 255) } else { theme::ACCENT };
+            ui.label(egui::RichText::new(text).color(if m == Mark::Check { right } else { theme::WRONG }));
         });
     }
 }
@@ -495,15 +505,33 @@ impl eframe::App for App {
             ui.add_space(GAP);
 
             // Which notes the staff shows decides whether it needs a bass staff.
+            // A wrong note still shown as a ghost counts too, or it can fall off the staff.
             let staff_notes: Vec<u8> = if self.mode == Mode::Lesson {
-                self.lesson.def.notes.to_vec()
+                let mut v = self.lesson.def.notes.to_vec();
+                if let Some((w, t)) = self.last_wrong {
+                    if t.elapsed() < WRONG_GHOST {
+                        v.push(w);
+                    }
+                }
+                v
             } else {
                 self.history.clone()
             };
             let bass = notation::needs_bass(&staff_notes);
+            let highest = staff_notes.iter().copied().max();
             let captions = aid.staff_names || aid.staff_keys;
-            let plan = plan_layout(ui.available_height(), ui.available_width(), aid.qwerty, aid.piano, bass, captions);
-            let lay = notation::Layout::fit(plan.staff, bass, captions);
+            // egui adds item spacing below the staff and the QWERTY picture on top of GAP
+            let spacing = 2.0 * ui.spacing().item_spacing.y;
+            let plan = plan_layout(
+                (ui.available_height() - spacing).max(0.0),
+                ui.available_width(),
+                aid.qwerty,
+                aid.piano,
+                bass,
+                captions,
+                highest,
+            );
+            let lay = notation::Layout::fit(plan.staff, bass, captions, highest);
             let cols = lay.columns(ui.available_width());
 
             let caption = |n: u8, base: u8| -> String {
@@ -535,7 +563,7 @@ impl eframe::App for App {
                     staff.push(StaffNote { midi: notes[i], state, caption: caption(notes[i], self.base), col });
                     if i == self.lesson.step {
                         if let Some((w, t)) = self.last_wrong {
-                            if t.elapsed() < Duration::from_millis(1200) {
+                            if t.elapsed() < WRONG_GHOST {
                                 staff.push(StaffNote { midi: w, state: State::Wrong, caption: String::new(), col });
                                 ctx.request_repaint_after(Duration::from_millis(100));
                             }
@@ -569,9 +597,13 @@ impl eframe::App for App {
                     flash: self.flash_for(n, now),
                 };
                 piano_view::draw(ui, self.base, h, aid.piano_labels, &look);
-            } else if aid.piano {
+            }
+            let qwerty_dropped = aid.qwerty && plan.qwerty_unit.is_none();
+            let piano_dropped = aid.piano && plan.piano.is_none();
+            if qwerty_dropped || piano_dropped {
                 ui.add_space(GAP);
-                ui.weak("Make the window taller, or press Ctrl - to shrink everything, to see the piano.");
+                let what = if qwerty_dropped { "the keyboard pictures" } else { "the piano" };
+                ui.weak(format!("Make the window taller, or press Ctrl - to shrink everything, to see {what}."));
             }
         });
     }
@@ -600,7 +632,7 @@ mod tests {
     fn everything_fits_on_a_1080p_laptop_at_125_percent() {
         // ~1536x864 logical, minus title bar, top bar, status bar and the
         // lesson panel with the intro collapsed leaves roughly 520 px.
-        let p = plan_layout(520.0, 1500.0, true, true, false, true);
+        let p = plan_layout(520.0, 1500.0, true, true, false, true, None);
         assert!(p.qwerty_unit.is_some(), "{p:?}");
         assert!(p.piano.is_some(), "{p:?}");
         let used = p.staff + qwerty_view::height_for(p.qwerty_unit.unwrap()) + p.piano.unwrap() + 2.0 * GAP;
@@ -609,14 +641,14 @@ mod tests {
 
     #[test]
     fn piano_goes_first_when_tight() {
-        let p = plan_layout(300.0, 1200.0, true, true, false, true);
+        let p = plan_layout(300.0, 1200.0, true, true, false, true, None);
         assert!(p.qwerty_unit.is_some());
         assert!(p.piano.is_none());
     }
 
     #[test]
     fn staff_alone_never_exceeds_its_max() {
-        let p = plan_layout(2000.0, 1200.0, false, false, false, true);
+        let p = plan_layout(2000.0, 1200.0, false, false, false, true, None);
         assert!(p.staff <= STAFF_MAX_TREBLE);
     }
 

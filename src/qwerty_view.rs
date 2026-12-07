@@ -40,9 +40,10 @@ pub fn height_for(unit: f32) -> f32 {
 
 pub const MIN_UNIT: f32 = 42.0;
 
-/// Largest key size that fits the space (keys between 42 and 64 px).
+/// Largest key size that fits the space (keys between 42 and 64 px tall),
+/// never wider than `width` so the picture is not clipped at the sides.
 pub fn unit_for(width: f32, height: f32) -> f32 {
-    (width / UNITS_WIDE).min(height / ROW_H.iter().sum::<f32>()).clamp(MIN_UNIT, 64.0)
+    (height / ROW_H.iter().sum::<f32>()).clamp(MIN_UNIT, 64.0).min(width / UNITS_WIDE)
 }
 
 pub fn draw(ui: &mut egui::Ui, base: u8, unit: f32, look: &dyn Fn(Key, Option<u8>) -> KeyLook) {

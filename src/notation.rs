@@ -79,9 +79,12 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Fit the staff into `height` px. `bass` adds the bass staff.
-    pub fn fit(height: f32, bass: bool, captions: bool) -> Layout {
-        let (top_d, bot_d) = if bass { (42, 14) } else { (42, 24) };
+    /// Fit the staff into `height` px. `bass` adds the bass staff; `highest`
+    /// is the highest note shown, so ledger notes above the staff stay visible.
+    pub fn fit(height: f32, bass: bool, captions: bool, highest: Option<u8>) -> Layout {
+        // room up to C6 (two ledger lines) by default, more if a note needs it
+        let top_d = highest.map(|n| diatonic(n).0 + 2).unwrap_or(0).max(42);
+        let bot_d = if bass { 14 } else { 24 };
         let caption_h = if captions { 28.0 } else { 6.0 };
         let half = ((height - caption_h) / (top_d - bot_d) as f32).clamp(4.0, 9.0);
         Layout { half, top_d, bot_d, caption_h }
@@ -220,9 +223,13 @@ mod tests {
 
     #[test]
     fn fit_respects_height() {
-        let l = Layout::fit(200.0, false, true);
+        let l = Layout::fit(200.0, false, true, None);
         assert!(l.height() <= 200.0 + 0.01);
-        let g = Layout::fit(200.0, true, true);
+        let g = Layout::fit(200.0, true, true, None);
         assert!(g.half < l.half); // grand staff packs tighter in the same height
+        // F6 (d=45) gets room above the staff
+        let hi = Layout::fit(200.0, false, true, Some(89));
+        assert_eq!(hi.top_d, 47);
+        assert!(hi.height() <= 200.0 + 0.01);
     }
 }
