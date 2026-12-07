@@ -259,16 +259,22 @@ fn index_of(word: &str) -> Option<usize> {
     TERMS.iter().position(|t| t.word.eq_ignore_ascii_case(word))
 }
 
-/// Every spelling with its term index, longest first, so "C major scale"
-/// is read as "C major" + "scale" only when "major scale" doesn't fit better.
-fn spellings() -> Vec<(&'static str, usize)> {
-    let mut v: Vec<(&'static str, usize)> = TERMS
-        .iter()
-        .enumerate()
-        .flat_map(|(i, t)| std::iter::once(t.word).chain(t.aliases.iter().copied()).map(move |w| (w, i)))
-        .collect();
-    v.sort_by_key(|(w, _)| std::cmp::Reverse(w.len()));
-    v
+/// Every spelling (ASCII-lowercased) with its term index, longest first, so
+/// at any one position the longest word wins ("major scale" over "scale").
+/// Built once: `find` runs on lesson text every frame.
+fn spellings() -> &'static [(String, usize)] {
+    static SP: std::sync::OnceLock<Vec<(String, usize)>> = std::sync::OnceLock::new();
+    SP.get_or_init(|| {
+        let mut v: Vec<(String, usize)> = TERMS
+            .iter()
+            .enumerate()
+            .flat_map(|(i, t)| {
+                std::iter::once(t.word).chain(t.aliases.iter().copied()).map(move |w| (w.to_ascii_lowercase(), i))
+            })
+            .collect();
+        v.sort_by_key(|(w, _)| std::cmp::Reverse(w.len()));
+        v
+    })
 }
 
 fn is_word_char(c: char) -> bool {
@@ -278,11 +284,8 @@ fn is_word_char(c: char) -> bool {
 /// Glossary words in `text`: (byte start, byte end, term index), in order,
 /// not overlapping. Matching ignores case and needs word boundaries.
 pub fn find(text: &str) -> Vec<(usize, usize, usize)> {
-    let lower = text.to_lowercase();
-    // to_lowercase can change byte lengths for non-ASCII text; only match on ASCII
-    if lower.len() != text.len() {
-        return Vec::new();
-    }
+    // ASCII lowercasing keeps every byte offset, so matches index `text` too
+    let lower = text.to_ascii_lowercase();
     let sp = spellings();
     let mut out = Vec::new();
     let mut i = 0;
@@ -294,9 +297,8 @@ pub fn find(text: &str) -> Vec<(usize, usize, usize)> {
         let before_ok = lower[..i].chars().next_back().is_none_or(|c| !is_word_char(c));
         let mut hit = None;
         if before_ok {
-            for (w, t) in &sp {
-                let w = w.to_lowercase();
-                if lower[i..].starts_with(&w) {
+            for (w, t) in sp {
+                if lower[i..].starts_with(w.as_str()) {
                     let end = i + w.len();
                     let after_ok = w == "#" || lower[end..].chars().next().is_none_or(|c| !is_word_char(c));
                     if after_ok {

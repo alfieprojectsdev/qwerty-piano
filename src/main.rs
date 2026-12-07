@@ -738,7 +738,7 @@ impl App {
                 let hi = t.example.iter().copied().max().unwrap_or(DEFAULT_BASE);
                 // the home row starts on a C; pick the C that shows every lit note
                 let base = (lo / 12 * 12).clamp(MIN_BASE, MAX_BASE);
-                if hi <= base + SPAN {
+                if lo >= base && hi <= base + SPAN {
                     let unit = (ui.available_width() / 14.5).min(32.0);
                     let look = |_: Key, n: Option<u8>| KeyLook {
                         pressed: false,
