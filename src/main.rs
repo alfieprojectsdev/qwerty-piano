@@ -527,7 +527,7 @@ impl App {
                     format!("Picked by hand, so the level stays at {}.", LEVEL_NAMES[new as usize - 1])
                 } else if new != old {
                     aids::change_text(old, new)
-                } else if peeks > 0 && acc >= progress::LEVEL_UP_AT {
+                } else if peeks > 0 && acc >= progress::LEVEL_UP_AT && (new as usize) < LEVEL_NAMES.len() {
                     format!(
                         "You peeked on {}, so the level stays. A run without Shift drops an aid.",
                         plural(peeks, "note", "notes")
@@ -906,6 +906,16 @@ impl eframe::App for App {
         }
         // keep polling the sound device while idle
         ctx.request_repaint_after(audio::CHECK_EVERY);
+        // Mark a peek before this frame's notes are played: Shift going down in
+        // the same frame as a note must still count for that note's step.
+        if self.mode == Mode::Lesson
+            && self.run_level > 1
+            && self.check.is_none()
+            && !self.lesson.is_done()
+            && ctx.input(|i| i.modifiers.shift && i.focused)
+        {
+            self.peeked_step = true;
+        }
         self.handle_input(&ctx);
         self.update_check();
         if self.check.as_ref().is_some_and(|c| c.result.is_none()) {

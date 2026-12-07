@@ -173,8 +173,11 @@ impl Synth {
                     v.released = true;
                 }
                 if self.voices.len() >= MAX_VOICES {
-                    // steal the oldest voice
-                    if let Some(i) = (0..self.voices.len()).max_by_key(|&i| self.voices[i].age) {
+                    // steal the oldest voice, preferring one whose key is up
+                    // (released or only ringing under the pedal) over a held one
+                    if let Some(i) = (0..self.voices.len())
+                        .max_by_key(|&i| (!self.voices[i].held || self.voices[i].released, self.voices[i].age))
+                    {
                         self.voices.swap_remove(i);
                     }
                 }

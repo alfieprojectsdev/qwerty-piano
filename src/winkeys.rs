@@ -68,11 +68,18 @@ mod imp {
 
     impl Drop for Guard {
         fn drop(&mut self) {
-            if let Some(mut s) = self.sticky.take() {
-                set(SPI_SETSTICKYKEYS, &mut s);
+            // Put back only the shortcut bit, on top of the current settings:
+            // anything changed while the app ran (say, Sticky Keys turned on
+            // in Settings) must not be undone by restoring the old snapshot.
+            if let Some(s) = self.sticky.take() {
+                let mut now = get::<STICKYKEYS>(SPI_GETSTICKYKEYS, |c| c.cbSize = size_of::<STICKYKEYS>() as u32).unwrap_or(s);
+                now.dwFlags |= SKF_HOTKEYACTIVE;
+                set(SPI_SETSTICKYKEYS, &mut now);
             }
-            if let Some(mut f) = self.filter.take() {
-                set(SPI_SETFILTERKEYS, &mut f);
+            if let Some(f) = self.filter.take() {
+                let mut now = get::<FILTERKEYS>(SPI_GETFILTERKEYS, |c| c.cbSize = size_of::<FILTERKEYS>() as u32).unwrap_or(f);
+                now.dwFlags |= FKF_HOTKEYACTIVE;
+                set(SPI_SETFILTERKEYS, &mut now);
             }
         }
     }
