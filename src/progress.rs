@@ -85,10 +85,24 @@ impl Progress {
     }
 }
 
+/// Per-machine display settings (settings.json).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// UI zoom, changed with Ctrl + / Ctrl - / Ctrl 0
+    pub zoom: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { zoom: 1.0 }
+    }
+}
+
 pub struct Store {
     dir: PathBuf,
     log: Option<BufWriter<File>>,
     pub progress: Progress,
+    pub settings: Settings,
     pub session: u64,
 }
 
@@ -99,13 +113,17 @@ impl Store {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        let settings = fs::read_to_string(dir.join("settings.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
         let log = OpenOptions::new()
             .create(true)
             .append(true)
             .open(dir.join("attempts.jsonl"))
             .ok()
             .map(BufWriter::new);
-        Store { dir, log, progress, session: now_ms() }
+        Store { dir, log, progress, settings, session: now_ms() }
     }
 
     pub fn log(&mut self, a: &Attempt) {
@@ -122,6 +140,15 @@ impl Store {
             let tmp = self.dir.join("progress.json.tmp");
             if fs::write(&tmp, s).is_ok() {
                 let _ = fs::rename(tmp, self.dir.join("progress.json"));
+            }
+        }
+    }
+
+    pub fn save_settings(&self) {
+        if let Ok(s) = serde_json::to_string_pretty(&self.settings) {
+            let tmp = self.dir.join("settings.json.tmp");
+            if fs::write(&tmp, s).is_ok() {
+                let _ = fs::rename(tmp, self.dir.join("settings.json"));
             }
         }
     }
@@ -161,9 +188,12 @@ mod tests {
             });
             s.progress.finish_run("L", 100.0);
             s.save_progress();
+            s.settings.zoom = 1.25;
+            s.save_settings();
         }
         let s = Store::open(dir.clone());
         assert_eq!(s.progress.level("L"), 2);
+        assert_eq!(s.settings.zoom, 1.25);
         let log = fs::read_to_string(dir.join("attempts.jsonl")).unwrap();
         let a: Attempt = serde_json::from_str(log.lines().next().unwrap()).unwrap();
         assert_eq!(a.played, 62);

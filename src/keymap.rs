@@ -63,17 +63,19 @@ pub fn is_black(midi: u8) -> bool {
 pub fn interval_name(from: u8, to: u8) -> String {
     let d = (to as i32 - from as i32).unsigned_abs();
     const N: [&str; 13] = [
-        "unison", "minor 2nd (half step)", "major 2nd (whole step)", "minor 3rd", "major 3rd",
+        "same note", "half step", "whole step", "minor 3rd", "major 3rd",
         "perfect 4th", "tritone", "perfect 5th", "minor 6th", "major 6th", "minor 7th",
         "major 7th", "octave",
     ];
-    let dir = if to > from { "up" } else if to < from { "down" } else { "" };
-    let base = if d <= 12 {
-        N[d as usize].to_string()
-    } else {
-        format!("{} + {} octave(s)", N[(d % 12) as usize], d / 12)
+    let dir = if to > from { " up" } else if to < from { " down" } else { "" };
+    let base = match d {
+        0..=12 => N[d as usize].to_string(),
+        _ if d % 12 == 0 && d / 12 == 1 => "octave".to_string(),
+        _ if d % 12 == 0 => format!("{} octaves", d / 12),
+        _ if d / 12 == 1 => format!("{} plus an octave", N[(d % 12) as usize]),
+        _ => format!("{} plus {} octaves", N[(d % 12) as usize], d / 12),
     };
-    format!("{base} {dir}").trim().to_string()
+    format!("{base}{dir}")
 }
 
 #[cfg(test)]
@@ -111,7 +113,10 @@ mod tests {
     #[test]
     fn intervals() {
         assert_eq!(interval_name(60, 64), "major 3rd up");
-        assert_eq!(interval_name(64, 65), "minor 2nd (half step) up");
+        assert_eq!(interval_name(64, 65), "half step up");
+        assert_eq!(interval_name(62, 60), "whole step down");
+        assert_eq!(interval_name(60, 76), "major 3rd plus an octave up");
+        assert_eq!(interval_name(60, 84), "2 octaves up");
         assert_eq!(interval_name(72, 60), "octave down");
     }
 }

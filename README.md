@@ -13,7 +13,9 @@ Both hands on the home row:
   C D E F G A B C D E F     (C4 to F5 by default)
   left hand A-F, right hand G-'
 ```
-Left / Right arrow: shift octave. Mapping uses physical key positions, so it works on non-US layouts too.
+Left / Right arrow: shift octave. Enter: restart the lesson. F1: show or hide the lesson notes. Ctrl + / Ctrl - / Ctrl 0: make everything bigger, smaller or default (remembered). Mapping uses physical key positions, so it works on non-US layouts too.
+
+The screen splits its height between the staff, the keyboard picture and the piano so all three fit. If the window is too short, the piano picture is dropped first.
 
 ## Keyboard notes
 - An **external keyboard is recommended**. Laptop keyboards often can't register more than 3 or 4 keys at once, so chords may drop notes.
@@ -33,10 +35,14 @@ Left / Right arrow: shift octave. Mapping uses physical key positions, so it wor
 
 Each lesson remembers its level. Finishing a run at >= 90% accuracy drops one layer of aids; under 70% brings one back (thresholds are a first guess). The dropdown overrides it for the current run. Enter restarts a lesson.
 
+## Fonts
+Clefs and sharps use a renamed subset of the Bravura music font (SIL Open Font License); see `assets/fonts/`.
+
 ## Practice data
 Stored in `%APPDATA%\QwertyPiano` (Windows):
 - `attempts.jsonl`: one line per key press in a lesson (time, lesson, level, step, target, played, correct, ms since previous press). Raw material for analytics and spaced repetition.
 - `progress.json`: per-lesson level, runs, best/last accuracy, last practice time.
+- `settings.json`: display zoom.
 
 ## Stack
 Rust + [egui/eframe](https://github.com/emilk/egui) (UI) + [cpal](https://github.com/RustAudio/cpal) (audio, WASAPI on Windows). Synth is additive (8 inharmonic partials, per-partial decay) rendered directly in the audio callback; requests a 256-frame buffer (~5 ms @ 48 kHz) and falls back to the device default. The status bar shows the buffer size actually in use.

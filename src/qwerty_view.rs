@@ -1,10 +1,10 @@
 //! Picture of the computer keyboard, coloured by which piano key each
 //! physical key plays. Used at the most scaffolded level.
 
-use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
-use std::collections::HashSet;
+use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Vec2};
 
 use crate::keymap::{is_black, note_name, offset_for};
+use crate::keys::{self, KeyLook};
 
 const ROWS: [(f32, &[(Key, &str)]); 4] = [
     (0.0, &[
@@ -27,49 +27,51 @@ const ROWS: [(f32, &[(Key, &str)]); 4] = [
     ]),
 ];
 
-pub fn draw(
-    ui: &mut egui::Ui,
-    base: u8,
-    held_keys: &HashSet<Key>,
-    target: Option<u8>,
-    held_color: Color32,
-    target_color: Color32,
-) {
-    let unit = (ui.available_width() / 15.0).min(46.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(unit * 15.0, unit * 4.0), Sense::hover());
-    let p = ui.painter_at(rect);
-    for (row, (indent, keys)) in ROWS.iter().enumerate() {
-        for (i, (key, label)) in keys.iter().enumerate() {
-            let r = Rect::from_min_size(
-                rect.min + Vec2::new((indent + i as f32) * unit, row as f32 * unit),
-                Vec2::splat(unit),
-            )
-            .shrink(2.0);
+/// Rows 2 and 3 (Q row and home row) carry every note; the number and Z rows
+/// are drawn faint and short so the picture spends its height on the keys
+/// that matter.
+const ROW_H: [f32; 4] = [0.45, 1.0, 1.0, 0.45];
+const UNITS_WIDE: f32 = 14.5;
+
+/// Height the picture needs at a given key size.
+pub fn height_for(unit: f32) -> f32 {
+    ROW_H.iter().sum::<f32>() * unit
+}
+
+pub const MIN_UNIT: f32 = 42.0;
+
+/// Largest key size that fits the space (keys between 42 and 64 px).
+pub fn unit_for(width: f32, height: f32) -> f32 {
+    (width / UNITS_WIDE).min(height / ROW_H.iter().sum::<f32>()).clamp(MIN_UNIT, 64.0)
+}
+
+pub fn draw(ui: &mut egui::Ui, base: u8, unit: f32, look: &dyn Fn(Key, Option<u8>) -> KeyLook) {
+    let size = Vec2::new(unit * UNITS_WIDE, height_for(unit));
+    let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
+    let rect = Rect::from_center_size(outer.center(), size);
+    let p = ui.painter_at(outer);
+    let letter = FontId::proportional((unit * 0.4).clamp(16.0, 24.0));
+    let small = FontId::proportional((unit * 0.3).clamp(12.0, 18.0));
+    let mut y = rect.top();
+    for (row, (indent, row_keys)) in ROWS.iter().enumerate() {
+        let h = ROW_H[row] * unit;
+        for (i, (key, label)) in row_keys.iter().enumerate() {
+            let r = Rect::from_min_size(Pos2::new(rect.left() + (indent + i as f32) * unit, y), Vec2::new(unit, h)).shrink(2.0);
             let note = offset_for(*key).map(|o| base + o);
-            let (fill, text) = match note {
-                None => (Color32::from_gray(60), Color32::from_gray(110)),
-                Some(n) if is_black(n) => (Color32::from_gray(25), Color32::from_gray(235)),
-                Some(_) => (Color32::from_gray(240), Color32::from_gray(25)),
-            };
-            let fill = if held_keys.contains(key) {
-                held_color
-            } else if note.is_some() && note == target {
-                target_color
-            } else {
-                fill
-            };
-            p.rect_filled(r, 4.0, fill);
-            p.rect_stroke(r, 4.0, Stroke::new(1.0, Color32::from_gray(90)), StrokeKind::Inside);
-            p.text(r.left_top() + Vec2::new(5.0, 3.0), Align2::LEFT_TOP, *label, FontId::proportional(13.0), text);
-            if let Some(n) = note {
-                p.text(
-                    Pos2::new(r.right() - 4.0, r.bottom() - 3.0),
-                    Align2::RIGHT_BOTTOM,
-                    note_name(n),
-                    FontId::proportional(10.0),
-                    text,
-                );
+            match note {
+                None => {
+                    p.rect_filled(r, 4.0, Color32::from_gray(50));
+                    if h >= unit * 0.9 {
+                        p.text(r.left_top() + Vec2::new(5.0, 3.0), Align2::LEFT_TOP, *label, small.clone(), Color32::from_gray(120));
+                    }
+                }
+                Some(n) => {
+                    let text = keys::paint(&p, r, is_black(n), look(*key, note), 5.0, true);
+                    p.text(r.left_top() + Vec2::new(6.0, 3.0), Align2::LEFT_TOP, *label, letter.clone(), text);
+                    p.text(Pos2::new(r.right() - 5.0, r.bottom() - 3.0), Align2::RIGHT_BOTTOM, note_name(n), small.clone(), text);
+                }
             }
         }
+        y += h;
     }
 }
