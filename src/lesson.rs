@@ -1,20 +1,33 @@
 //! Guided lessons: a sequence of target notes plus a little theory per step.
 
-use crate::keymap::{interval_name, note_name};
+use crate::keymap::{interval_phrase, note_name};
 use std::time::{Duration, Instant};
 
 pub struct LessonDef {
     pub title: &'static str,
-    pub intro: &'static str,
+    /// One idea per line. Every music word is defined where it first appears.
+    pub intro: &'static [&'static str],
+    /// Why the convention exists: history or a practical reason.
+    pub why: &'static str,
     pub notes: &'static [u8],
 }
 
 pub const C_MAJOR_SCALE: LessonDef = LessonDef {
     title: "C major scale (up and down)",
-    intro: "A major scale follows the step pattern W-W-H-W-W-W-H \
-            (W = whole step = 2 semitones, H = half step = 1 semitone). \
-            C major uses only white keys, so it's the easiest place to start. \
-            Play the green key each time. On the home row this is A S D F G H J K and back: left hand plays C-F, right hand G-C.",
+    intro: &[
+        "A note is one sound with one pitch. Each piano key plays one note.",
+        "A scale is a set of notes played in order, one step at a time.",
+        "A half step is the smallest step: from one piano key to the very next one, black or white.",
+        "A whole step is 2 half steps, so it skips one piano key.",
+        "A major scale climbs whole, whole, half, whole, whole, whole, half.",
+        "C major follows that pattern using only white piano keys.",
+        "Play the blue key each time: A S D F G H J K, then back down.",
+        "Your left hand plays A S D F, which are C D E F.",
+        "Your right hand plays G H J K, which are G A B C.",
+    ],
+    why: "Why only white keys? Early keyboards had only the 7 plain notes, named A to G. \
+          Black keys were added later, bit by bit, for the notes in between. \
+          Starting on C happens to give the major pattern with no black keys at all.",
     notes: &[60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60],
 };
 
@@ -78,13 +91,14 @@ impl Lesson {
     /// Theory hint for the current step: the interval from the previous target.
     pub fn step_hint(&self) -> String {
         match (self.step.checked_sub(1).and_then(|p| self.def.notes.get(p)), self.target()) {
+            (Some(&prev), Some(t)) if prev == t => format!("Next: {} again.", note_name(t)),
             (Some(&prev), Some(t)) => format!(
-                "Next: {} ({} from {})",
+                "Next: {}, {} from {}.",
                 note_name(t),
-                interval_name(prev, t),
+                interval_phrase(prev, t),
                 note_name(prev)
             ),
-            (None, Some(t)) => format!("Start on {}", note_name(t)),
+            (None, Some(t)) => format!("Start on {}.", note_name(t)),
             _ => String::new(),
         }
     }
@@ -99,6 +113,15 @@ mod tests {
         let n = C_MAJOR_SCALE.notes;
         let steps: Vec<i32> = n[..8].windows(2).map(|w| w[1] as i32 - w[0] as i32).collect();
         assert_eq!(steps, vec![2, 2, 1, 2, 2, 2, 1]);
+    }
+
+    #[test]
+    fn intro_lines_are_short() {
+        // UX rule: one idea per line, sentences under ~20 words
+        for line in C_MAJOR_SCALE.intro {
+            assert!(line.split_whitespace().count() <= 20, "{line}");
+            assert!(!line.contains("(s)"), "{line}");
+        }
     }
 
     #[test]

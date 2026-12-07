@@ -1,10 +1,13 @@
-//! Minimal grand-staff renderer: treble + bass staves sharing one vertical
+//! Staff renderer. Treble staff by default; the bass staff (grand staff) is
+//! only drawn when a note below middle C needs it. Both share one vertical
 //! scale, so middle C sits on a single ledger line between them.
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
+use crate::theme::{self, Mark};
+
 /// Diatonic position: C0 = 0, D0 = 1 ... B0 = 6, C1 = 7 ...
-/// Sharps are drawn on the letter below (C# sits on C with a '#').
+/// Sharps are drawn on the letter below (C# sits on C with a sharp sign).
 pub fn diatonic(midi: u8) -> (i32, bool) {
     const LETTER: [(i32, bool); 12] = [
         (0, false), (0, true), (1, false), (1, true), (2, false), (3, false),
@@ -20,17 +23,24 @@ const BASS_LINES: [i32; 5] = [18, 20, 22, 24, 26]; // G2 B2 D3 F3 A3
 const MIDDLE_C: i32 = 28;
 
 /// Ledger lines needed for a note at diatonic position `d`.
-pub fn ledgers(d: i32) -> Vec<i32> {
+/// With `bass` false (treble only) everything below the treble staff gets ledgers.
+pub fn ledgers(d: i32, bass: bool) -> Vec<i32> {
     let mut v = Vec::new();
     if d >= 40 {
         v.extend((40..=d).step_by(2));
-    } else if d <= 16 {
+    } else if !bass && d <= 28 {
+        let mut x = 28;
+        while x >= d {
+            v.push(x);
+            x -= 2;
+        }
+    } else if bass && d <= 16 {
         let mut x = 16;
         while x >= d {
             v.push(x);
             x -= 2;
         }
-    } else if d == MIDDLE_C {
+    } else if bass && d == MIDDLE_C {
         v.push(MIDDLE_C);
     }
     v
@@ -56,88 +66,155 @@ pub struct StaffNote {
     pub col: usize,
 }
 
-const HALF: f32 = 6.0; // half a staff space, px
-const COL_W: f32 = 46.0;
+/// Does this set of notes need the bass staff?
+pub fn needs_bass(notes: &[u8]) -> bool {
+    notes.iter().any(|n| *n < 60)
+}
 
-pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], dark: bool) {
-    let top_d = 44; // highest diatonic position with room (A5 + ledgers)
-    let bot_d = 14; // lowest with room (D2-ish)
-    let caption_h = 34.0;
-    let h = (top_d - bot_d) as f32 * HALF + caption_h;
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
-    let p = ui.painter_at(rect);
-    let paper = if dark { Color32::from_gray(235) } else { Color32::WHITE };
-    let ink = Color32::from_gray(20);
-    p.rect_filled(rect, 4.0, paper);
-    let y = |d: i32| rect.top() + (top_d - d) as f32 * HALF;
-    let x0 = rect.left() + 70.0;
-    let line = Stroke::new(1.0, ink);
+pub struct Layout {
+    half: f32,
+    top_d: i32,
+    bot_d: i32,
+    caption_h: f32,
+}
 
-    for d in TREBLE_LINES.iter().chain(BASS_LINES.iter()) {
-        p.line_segment([Pos2::new(rect.left() + 10.0, y(*d)), Pos2::new(rect.right() - 10.0, y(*d))], line);
+impl Layout {
+    /// Fit the staff into `height` px. `bass` adds the bass staff; `range` is
+    /// the (lowest, highest) note shown, so ledger notes above the treble
+    /// staff and below the bass staff stay visible.
+    pub fn fit(height: f32, bass: bool, captions: bool, range: Option<(u8, u8)>) -> Layout {
+        // room up to C6 (two ledger lines) by default, more if a note needs it
+        let top_d = range.map(|(_, hi)| diatonic(hi).0 + 2).unwrap_or(0).max(42);
+        // room down to C2 on the grand staff, more if a note needs it
+        let bot_d = if bass { range.map(|(lo, _)| diatonic(lo).0 - 2).unwrap_or(14).min(14) } else { 24 };
+        let caption_h = if captions { 28.0 } else { 6.0 };
+        let half = ((height - caption_h) / (top_d - bot_d) as f32).clamp(4.0, 9.0);
+        Layout { half, top_d, bot_d, caption_h }
     }
-    // brace-ish bar joining the staves
-    p.line_segment([Pos2::new(rect.left() + 10.0, y(38)), Pos2::new(rect.left() + 10.0, y(18))], Stroke::new(2.0, ink));
-    // Clefs drawn the way they started out: a big G marking the G line and an
-    // F (with its two dots) marking the F line. Teaches what the clefs mean.
-    p.text(Pos2::new(rect.left() + 32.0, y(32)), Align2::CENTER_CENTER, "G", FontId::proportional(30.0), ink);
-    p.circle_filled(Pos2::new(rect.left() + 48.0, y(32)), 2.0, Color32::from_rgb(200, 60, 60));
-    p.text(Pos2::new(rect.left() + 30.0, y(24)), Align2::CENTER_CENTER, "F", FontId::proportional(30.0), ink);
-    p.circle_filled(Pos2::new(rect.left() + 44.0, y(25)), 2.0, ink);
-    p.circle_filled(Pos2::new(rect.left() + 44.0, y(23)), 2.0, ink);
+
+    pub fn height(&self) -> f32 {
+        (self.top_d - self.bot_d) as f32 * self.half + self.caption_h
+    }
+
+    pub fn col_w(&self) -> f32 {
+        // wide enough for a caption like "C#4 W" without touching its neighbours
+        let min = if self.caption_h > 10.0 { 60.0 } else { 0.0 };
+        (self.half * 8.0).max(min)
+    }
+
+    fn clef_w(&self) -> f32 {
+        self.half * 9.0
+    }
+
+    /// How many note columns fit in `width`.
+    pub fn columns(&self, width: f32) -> usize {
+        (((width - self.clef_w() - 10.0) / self.col_w()).floor() as usize).max(4)
+    }
+}
+
+pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
+    let half = lay.half;
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, lay.height()), Sense::hover());
+    let p = ui.painter_at(rect);
+    // Printed music is ink on paper; keep the staff light in every theme.
+    p.rect_filled(rect, 4.0, Color32::from_gray(245));
+    let ink = theme::INK;
+    let y = |d: i32| rect.top() + (lay.top_d - d) as f32 * half + half;
+    let left = rect.left() + 8.0;
+    let x0 = left + lay.clef_w();
+    let line = Stroke::new(1.2, ink);
+
+    let lines: Vec<i32> = if bass {
+        TREBLE_LINES.iter().chain(BASS_LINES.iter()).copied().collect()
+    } else {
+        TREBLE_LINES.to_vec()
+    };
+    for d in &lines {
+        p.line_segment([Pos2::new(left, y(*d)), Pos2::new(rect.right() - 8.0, y(*d))], line);
+    }
+    let bottom_line = if bass { 18 } else { 30 };
+    p.line_segment([Pos2::new(left, y(38)), Pos2::new(left, y(bottom_line))], Stroke::new(2.0, ink));
+    // Clefs: SMuFL glyph origins sit on the line they name (G line, F line).
+    // A SMuFL em is 4 staff spaces = 8 half-spaces.
+    theme::music_glyph(&p, Pos2::new(left + half * 1.2, y(32)), theme::G_CLEF, half * 8.0, ink);
+    if bass {
+        theme::music_glyph(&p, Pos2::new(left + half * 1.2, y(24)), theme::F_CLEF, half * 8.0, ink);
+    }
 
     for n in notes {
         let (d, sharp) = diatonic(n.midi);
-        let mut cx = x0 + n.col as f32 * COL_W + COL_W / 2.0;
+        let mut cx = x0 + n.col as f32 * lay.col_w() + lay.col_w() / 2.0;
         if n.state == State::Wrong {
-            cx += 14.0;
+            cx += half * 2.6;
         }
         if cx > rect.right() - 12.0 {
             continue;
         }
-        let cy = y(d);
+        // A wrong note outside the staff's range is pinned to the edge with an
+        // arrow, rather than resizing the staff mid-run.
+        // Pinned notes sit a step inside the edge so the arrow clears the captions.
+        let lo_y = y(lay.bot_d + 2);
+        let hi_y = y(lay.top_d - 1);
+        let raw_y = y(d);
+        let pinned = n.state == State::Wrong && (raw_y > lo_y || raw_y < hi_y);
+        let cy = if pinned { raw_y.clamp(hi_y, lo_y) } else { raw_y };
         let color = match n.state {
-            State::Done => Color32::from_rgb(40, 150, 70),
-            State::Current => Color32::from_rgb(20, 90, 200),
+            State::Done => theme::DONE,
+            State::Current => theme::ACCENT,
             State::Upcoming | State::Played => ink,
-            State::Wrong => Color32::from_rgba_unmultiplied(210, 50, 50, 200),
+            State::Wrong => theme::WRONG,
         };
+        let scale = if n.state == State::Current { 1.5 } else { 1.0 };
         if n.state == State::Current {
             p.rect_filled(
-                Rect::from_center_size(Pos2::new(cx, rect.center().y), Vec2::new(COL_W - 6.0, rect.height() - 4.0)),
+                Rect::from_center_size(Pos2::new(cx, rect.center().y), Vec2::new(lay.col_w() - 4.0, rect.height() - 4.0)),
                 6.0,
-                Color32::from_rgba_unmultiplied(120, 200, 255, 60),
+                Color32::from_rgba_unmultiplied(30, 95, 215, 28),
             );
         }
-        for l in ledgers(d) {
-            p.line_segment([Pos2::new(cx - 14.0, y(l)), Pos2::new(cx + 14.0, y(l))], Stroke::new(1.2, color));
+        let lw = half * 2.4 * scale;
+        for l in ledgers(d, bass).into_iter().filter(|_| !pinned) {
+            p.line_segment([Pos2::new(cx - lw, y(l)), Pos2::new(cx + lw, y(l))], Stroke::new(1.4, color));
         }
-        // note head: slightly tilted look via wider ellipse
-        let head = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(HALF * 2.6, HALF * 1.9));
-        p.add(egui::Shape::ellipse_filled(head.center(), head.size() / 2.0, color));
+        let radius = Vec2::new(half * 1.3, half * 0.95) * scale;
+        p.add(egui::Shape::ellipse_filled(Pos2::new(cx, cy), radius, color));
         // stem: up for notes below the middle line of their staff, down otherwise
-        let mid = if d >= MIDDLE_C { 34 } else { 22 };
-        let (sx, sy2) = if d < mid { (cx + HALF * 1.25, cy - HALF * 7.0) } else { (cx - HALF * 1.25, cy + HALF * 7.0) };
-        p.line_segment([Pos2::new(sx, cy), Pos2::new(sx, sy2)], Stroke::new(1.4, color));
+        let mid = if d >= MIDDLE_C || !bass { 34 } else { 22 };
+        let (sx, sy2) = if d < mid {
+            (cx + radius.x - 0.7, cy - half * 7.0)
+        } else {
+            (cx - radius.x + 0.7, cy + half * 7.0)
+        };
+        p.line_segment([Pos2::new(sx, cy), Pos2::new(sx, sy2)], Stroke::new(1.5, color));
         if sharp {
-            p.text(Pos2::new(cx - 16.0, cy), Align2::CENTER_CENTER, "#", FontId::proportional(16.0), color);
+            theme::music_glyph(&p, Pos2::new(cx - radius.x - half * 2.4, cy), theme::SHARP, half * 8.0, color);
+        }
+        if n.state == State::Wrong {
+            // shape as well as colour: a cross through the wrong note
+            theme::mark(&p, Pos2::new(cx, cy), half * 3.2, Mark::Cross, theme::WRONG);
+            if pinned {
+                // arrow pointing the way the real note lies
+                let dir = if raw_y > lo_y { 1.0 } else { -1.0 };
+                let tip = Pos2::new(cx + half * 2.8, cy + dir * half * 2.4);
+                let base_y = cy + dir * half * 0.6;
+                p.add(egui::Shape::convex_polygon(
+                    vec![tip, Pos2::new(tip.x - half, base_y), Pos2::new(tip.x + half, base_y)],
+                    theme::WRONG,
+                    Stroke::NONE,
+                ));
+            }
         }
         if !n.caption.is_empty() && n.state != State::Wrong {
             p.text(
                 Pos2::new(cx, rect.bottom() - 4.0),
                 Align2::CENTER_BOTTOM,
                 &n.caption,
-                FontId::proportional(12.0),
-                if n.state == State::Current { color } else { Color32::from_gray(70) },
+                FontId::proportional(if n.state == State::Current { 18.0 } else { 16.0 }),
+                if n.state == State::Current { theme::ACCENT } else { Color32::from_gray(45) },
             );
         }
     }
-}
-
-/// How many note columns fit in `width`.
-pub fn columns_for(width: f32) -> usize {
-    (((width - 80.0) / COL_W).floor() as usize).max(4)
 }
 
 #[cfg(test)]
@@ -155,10 +232,27 @@ mod tests {
 
     #[test]
     fn ledger_lines() {
-        assert_eq!(ledgers(MIDDLE_C), vec![28]);
-        assert!(ledgers(30).is_empty());
-        assert_eq!(ledgers(42), vec![40, 42]); // C6
-        assert_eq!(ledgers(41), vec![40]); // B5
-        assert!(ledgers(29).is_empty()); // D4 hangs below the treble staff
+        assert_eq!(ledgers(MIDDLE_C, true), vec![28]);
+        assert_eq!(ledgers(MIDDLE_C, false), vec![28]);
+        assert!(ledgers(30, false).is_empty());
+        assert_eq!(ledgers(42, false), vec![40, 42]); // C6
+        assert_eq!(ledgers(41, true), vec![40]); // B5
+        assert!(ledgers(29, true).is_empty()); // D4 hangs below the treble staff
+        assert_eq!(ledgers(26, false), vec![28, 26]); // A3 without a bass staff
+    }
+
+    #[test]
+    fn fit_respects_height() {
+        let l = Layout::fit(200.0, false, true, None);
+        assert!(l.height() <= 200.0 + 0.01);
+        let g = Layout::fit(200.0, true, true, None);
+        assert!(g.half < l.half); // grand staff packs tighter in the same height
+        // F6 (d=45) gets room above the staff
+        let hi = Layout::fit(200.0, false, true, Some((60, 89)));
+        assert_eq!(hi.top_d, 47);
+        assert!(hi.height() <= 200.0 + 0.01);
+        // C1 (d=7) gets room below the bass staff
+        let lo = Layout::fit(290.0, true, true, Some((24, 72)));
+        assert_eq!(lo.bot_d, 5);
     }
 }
