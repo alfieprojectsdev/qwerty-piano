@@ -7,7 +7,7 @@
 
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -135,7 +135,7 @@ pub struct Synth {
     clicks: Option<Clicks>,
     /// samples into the click that is sounding now
     click_pos: Option<u32>,
-    beats: Option<Sender<Instant>>,
+    beats: Option<SyncSender<Instant>>,
 }
 
 impl Synth {
@@ -152,7 +152,7 @@ impl Synth {
     }
 
     /// Where to report the time of each metronome click.
-    pub fn with_beats(mut self, tx: Sender<Instant>) -> Self {
+    pub fn with_beats(mut self, tx: SyncSender<Instant>) -> Self {
         self.beats = Some(tx);
         self
     }
@@ -215,7 +215,7 @@ impl Synth {
                 if self.clock >= c.next_at {
                     self.click_pos = Some(0);
                     if let Some(tx) = &self.beats {
-                        let _ = tx.send(t0 + Duration::from_secs_f64(i as f64 / self.sr as f64));
+                        let _ = tx.try_send(t0 + Duration::from_secs_f64(i as f64 / self.sr as f64));
                     }
                     c.left -= 1;
                     c.next_at += c.every;
@@ -281,7 +281,8 @@ impl Audio {
         let mut config: StreamConfig = supported.config();
 
         let (tx, rx) = channel();
-        let (beat_tx, beats) = channel();
+        // bounded, so sending from the audio callback never allocates
+        let (beat_tx, beats) = sync_channel(64);
         let frames = Arc::new(AtomicU32::new(0));
         let broken = Arc::new(AtomicBool::new(false));
         let ctx = Ctx { frames, broken: broken.clone(), waker };
@@ -506,7 +507,7 @@ mod tests {
     #[test]
     fn clicks_are_evenly_spaced_and_reported() {
         let (tx, rx) = channel();
-        let (btx, brx) = channel();
+        let (btx, brx) = sync_channel(64);
         let sr = 48_000.0;
         let mut s = Synth::new(sr, rx).with_beats(btx);
         tx.send(NoteEvent::Clicks { count: 3, every: Duration::from_millis(100) }).unwrap();
@@ -531,7 +532,7 @@ mod tests {
     #[test]
     fn stop_clicks_silences_the_metronome() {
         let (tx, rx) = channel();
-        let (btx, brx) = channel();
+        let (btx, brx) = sync_channel(64);
         let mut s = Synth::new(48_000.0, rx).with_beats(btx);
         tx.send(NoteEvent::Clicks { count: 5, every: Duration::from_millis(50) }).unwrap();
         let mut buf = vec![0.0; 480];

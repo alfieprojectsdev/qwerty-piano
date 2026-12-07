@@ -307,6 +307,10 @@ impl App {
         if let Ok(a) = &self.out.audio {
             c.beats.extend(a.beats.try_iter());
         }
+        if c.stalled(Instant::now()) {
+            c.result = Some(Err("The clicks stopped coming from the sound device. Try again (F2).".into()));
+            return;
+        }
         if c.clicks_done(Instant::now()) {
             let r = delay::measure(&c.beats, &c.taps);
             if let Ok(ms) = r {
@@ -492,7 +496,7 @@ impl App {
             self.check_input(&events);
             return;
         }
-        for ev in events {
+        for (i, ev) in events.iter().cloned().enumerate() {
             if let egui::Event::Key { key, physical_key, pressed, repeat, modifiers } = ev {
                 // Ctrl/Alt combos belong to the app (Ctrl +/- is zoom). Key-ups still
                 // go through, or a note held while pressing Ctrl would stick.
@@ -504,7 +508,14 @@ impl App {
                     (Key::ArrowLeft, true) => self.shift_octave(-1),
                     (Key::ArrowRight, true) => self.shift_octave(1),
                     (Key::Enter, true) if !repeat && self.mode == Mode::Lesson => self.start_lesson(),
-                    (Key::F2, true) if !repeat => self.start_check(),
+                    (Key::F2, true) if !repeat => {
+                        self.start_check();
+                        if self.check.is_some() {
+                            // the rest of this frame's keys are taps, not notes
+                            self.check_input(&events[i + 1..]);
+                            return;
+                        }
+                    }
                     (Key::F1, true) if !repeat && self.mode == Mode::Lesson && self.run_level <= 2 => self.show_intro = !self.show_intro,
                     (_, true) if !repeat && !self.held.contains_key(&k) => {
                         if let Some(o) = offset_for(k) {
@@ -680,7 +691,7 @@ impl eframe::App for App {
         ctx.request_repaint_after(audio::CHECK_EVERY);
         self.handle_input(&ctx);
         self.update_check();
-        if self.check.is_some() {
+        if self.check.as_ref().is_some_and(|c| c.result.is_none()) {
             // taps are timed when their frame runs, so keep frames coming
             ctx.request_repaint();
         }

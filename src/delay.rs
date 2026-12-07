@@ -28,11 +28,18 @@ pub struct Check {
     pub beats: Vec<Instant>,
     pub taps: Vec<Instant>,
     pub result: Option<Result<f32, String>>,
+    pub started: Instant,
 }
 
 impl Check {
     pub fn new(device: String) -> Check {
-        Check { device, beats: Vec::new(), taps: Vec::new(), result: None }
+        Check { device, beats: Vec::new(), taps: Vec::new(), result: None, started: Instant::now() }
+    }
+
+    /// The clicks should long be over but haven't all arrived: the sound
+    /// stalled without reporting an error.
+    pub fn stalled(&self, now: Instant) -> bool {
+        (self.beats.len() as u32) < CLICKS && now > self.started + EVERY * (CLICKS + 3)
     }
 
     /// All clicks played, and the time for answering the last one is over.
