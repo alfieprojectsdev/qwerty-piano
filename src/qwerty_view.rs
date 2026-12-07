@@ -51,8 +51,10 @@ pub fn draw(ui: &mut egui::Ui, base: u8, unit: f32, look: &dyn Fn(Key, Option<u8
     let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
     let rect = Rect::from_center_size(outer.center(), size);
     let p = ui.painter_at(outer);
-    let letter = FontId::proportional((unit * 0.4).clamp(16.0, 24.0));
-    let small = FontId::proportional((unit * 0.3).clamp(12.0, 18.0));
+    let letter = FontId::proportional((unit * 0.4).clamp(11.0, 24.0));
+    let small = FontId::proportional((unit * 0.3).clamp(9.0, 18.0));
+    // very small keys (narrow window, big zoom): letter only, so text never overlaps
+    let show_names = unit >= 34.0;
     let mut y = rect.top();
     for (row, (indent, row_keys)) in ROWS.iter().enumerate() {
         let h = ROW_H[row] * unit;
@@ -69,7 +71,9 @@ pub fn draw(ui: &mut egui::Ui, base: u8, unit: f32, look: &dyn Fn(Key, Option<u8
                 Some(n) => {
                     let text = keys::paint(&p, r, is_black(n), look(*key, note), 5.0, true);
                     p.text(r.left_top() + Vec2::new(6.0, 3.0), Align2::LEFT_TOP, *label, letter.clone(), text);
-                    p.text(Pos2::new(r.right() - 5.0, r.bottom() - 3.0), Align2::RIGHT_BOTTOM, note_name(n), small.clone(), text);
+                    if show_names {
+                        p.text(Pos2::new(r.right() - 5.0, r.bottom() - 3.0), Align2::RIGHT_BOTTOM, note_name(n), small.clone(), text);
+                    }
                 }
             }
         }

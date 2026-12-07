@@ -81,7 +81,9 @@ pub fn interval_name(from: u8, to: u8) -> String {
 /// "an octave down", "2 octaves up".
 pub fn interval_phrase(from: u8, to: u8) -> String {
     let name = interval_name(from, to);
-    if name.starts_with(|c: char| c.is_ascii_digit()) {
+    if from == to {
+        format!("the {name}")
+    } else if name.starts_with(|c: char| c.is_ascii_digit()) {
         name
     } else if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
         format!("an {name}")

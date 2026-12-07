@@ -15,7 +15,7 @@ Both hands on the home row:
 ```
 Left / Right arrow: shift octave. Enter: restart the lesson. F1: show or hide the lesson notes. Ctrl + / Ctrl - / Ctrl 0: make everything bigger, smaller or default (remembered). Mapping uses physical key positions, so it works on non-US layouts too.
 
-The screen splits its height between the staff, the keyboard picture and the piano so all three fit. If the window is too short, the piano picture is dropped first.
+The screen splits its height between the staff, the keyboard picture and the piano so all three fit. If the window is too short, the piano picture is dropped first; if even the keyboard picture can't fit, the piano is shown alone when it fits. A one-line hint says what is hidden.
 
 ## Keyboard notes
 - An **external keyboard is recommended**. Laptop keyboards often can't register more than 3 or 4 keys at once, so chords may drop notes.
