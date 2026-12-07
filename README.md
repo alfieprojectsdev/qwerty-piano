@@ -13,7 +13,7 @@ Both hands on the home row:
   C D E F G A B C D E F     (C4 to F5 by default)
   left hand A-F, right hand G-'
 ```
-Left / Right arrow: shift octave. Enter: restart the lesson. F1: show or hide the lesson notes. Ctrl + / Ctrl - / Ctrl 0: make everything bigger, smaller or default (remembered). Mapping uses physical key positions, so it works on non-US layouts too.
+Left / Right arrow: shift octave. Enter: restart the lesson. F1: show or hide the lesson notes. F2: check the sound delay. Ctrl + / Ctrl - / Ctrl 0: make everything bigger, smaller or default (remembered). Mapping uses physical key positions, so it works on non-US layouts too.
 
 The screen splits its height between the staff, the keyboard picture and the piano so all three fit. If the window is too short, the piano picture is dropped first; if even the keyboard picture can't fit, the piano is shown alone when it fits. A one-line hint says what is hidden.
 
@@ -40,12 +40,17 @@ Clefs and sharps use a renamed subset of the Bravura music font (SIL Open Font L
 
 ## Practice data
 Stored in `%APPDATA%\QwertyPiano` (Windows):
-- `attempts.jsonl`: one line per key press in a lesson (time, lesson, level, step, target, played, correct, ms since previous press). Raw material for analytics and spaced repetition.
+- `attempts.jsonl`: one line per key press in a lesson (time, lesson, level, step, target, played, correct, ms since previous press, sound device, its checked delay). Raw material for analytics and spaced repetition.
 - `progress.json`: per-lesson level, runs, best/last accuracy, last practice time.
-- `settings.json`: display zoom.
+- `settings.json`: display zoom, and the checked delay per sound device.
 
 ## Stack
 Rust + [egui/eframe](https://github.com/emilk/egui) (UI) + [cpal](https://github.com/RustAudio/cpal) (audio, WASAPI on Windows). Synth is additive (8 inharmonic partials, per-partial decay) rendered directly in the audio callback; requests a 256-frame buffer (~5 ms @ 48 kHz) and falls back to the device default. The status bar shows the buffer size actually in use.
+
+### Sound devices and delay
+The app follows Windows' default output device. When it changes (earphones plugged in, Bluetooth connects or drops), the old stream is dropped and a new one opened on the new device; a band above the lesson says where the sound went. Windows reports the switch through the stream's error callback; a once-a-second check of the default device is the fallback, and also picks up a device after there was none.
+
+F2 (or the status bar button) runs the delay check: 12 clicks a second apart, tap along, the first 4 don't count. The median gap between each click being written and the tap nearest it is saved per device name. It measures the whole loop (device, earphones, keyboard, the player's own timing), which is what a timing score has to allow for. Taps are matched to the nearest click, so delays up to 0.5 s can be measured. A tap is timed when its frame runs (egui events carry no timestamp), which adds about half a frame (~8 ms at 60 Hz) and some jitter; the median keeps the jitter out. Nothing scores timing yet; the value is shown and logged with each attempt.
 
 ## Icon
 Sources are SVGs in `assets/icon/` (`icon.svg` for 40 px and up, pixel-snapped `icon-16/20/24/32.svg` for small sizes). Run `scripts/make-icons.sh` after editing them (or `app.rc`) to regenerate `icon.ico`, `icon-256.png` (window icon) and the precompiled Windows resources `app.res` (MSVC) / `app-gnu.o` (MinGW). `build.rs` links those into the exe, so building on Windows needs no resource compiler.

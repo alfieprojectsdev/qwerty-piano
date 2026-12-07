@@ -39,6 +39,12 @@ pub struct Attempt {
     pub correct: bool,
     /// time since the previous key press in this run (reaction / fluency)
     pub dt_ms: Option<u64>,
+    /// sound device in use, and its checked delay (None if not checked);
+    /// missing in lines written before these fields existed
+    #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
+    pub delay_ms: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
@@ -91,11 +97,13 @@ impl Progress {
 pub struct Settings {
     /// UI zoom, changed with Ctrl + / Ctrl - / Ctrl 0
     pub zoom: f32,
+    /// Sound delay per output device name, from the delay check (F2)
+    pub delay_ms: BTreeMap<String, f32>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { zoom: 1.0 }
+        Settings { zoom: 1.0, delay_ms: BTreeMap::new() }
     }
 }
 
@@ -186,18 +194,34 @@ mod tests {
             s.log(&Attempt {
                 ts_ms: 1, session: 1, lesson: "L".into(), level: 1, step: 0,
                 target: 60, played: 62, correct: false, dt_ms: None,
+                output: Some("Speakers".into()), delay_ms: Some(31.0),
             });
             s.progress.finish_run("L", 100.0);
             s.save_progress();
             s.settings.zoom = 1.25;
+            s.settings.delay_ms.insert("Headphones (BT)".into(), 212.0);
             s.save_settings();
         }
         let s = Store::open(dir.clone());
         assert_eq!(s.progress.level("L"), 2);
         assert_eq!(s.settings.zoom, 1.25);
+        assert_eq!(s.settings.delay_ms.get("Headphones (BT)"), Some(&212.0));
         let log = fs::read_to_string(dir.join("attempts.jsonl")).unwrap();
         let a: Attempt = serde_json::from_str(log.lines().next().unwrap()).unwrap();
         assert_eq!(a.played, 62);
+        assert_eq!(a.output.as_deref(), Some("Speakers"));
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_files_still_load() {
+        let a: Attempt = serde_json::from_str(
+            r#"{"ts_ms":1,"session":1,"lesson":"L","level":1,"step":0,"target":60,"played":60,"correct":true,"dt_ms":null}"#,
+        )
+        .unwrap();
+        assert_eq!(a.output, None);
+        let s: Settings = serde_json::from_str(r#"{"zoom":1.5}"#).unwrap();
+        assert_eq!(s.zoom, 1.5);
+        assert!(s.delay_ms.is_empty());
     }
 }
