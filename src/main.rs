@@ -712,7 +712,7 @@ impl App {
                 })
                 .response
                 .on_hover_text(
-                    "In a lesson this is set by how well you play. Finish a run with 90% right to drop one aid. \
+                    "In a lesson this is set by how well you play. Finish a run with 90% right first time to drop one aid. \
                      Below 70% brings one back, and so does a break of 7 days or more. \
                      Picking a level here doesn't change the one you've earned.",
                 );
@@ -875,21 +875,26 @@ impl App {
         let misses = &self.lesson.misses;
         let mut all: Vec<u8> = notes.to_vec();
         all.extend(misses.iter().filter_map(|m| m.first().copied()));
-        let bass = notation::needs_bass(notes);
-        let range = notes.iter().copied().min().zip(notes.iter().copied().max());
+        // the staff fits the wrong notes too, so a miss far off the scale is drawn where it lies
+        let bass = notation::needs_bass(&all);
+        let range = all.iter().copied().min().zip(all.iter().copied().max());
         let lay = notation::Layout::fit(STAFF_MAX_TREBLE, bass, true, range);
         let cols = lay.columns(ui.available_width());
-        let mut staff = Vec::new();
-        for (col, (&n, m)) in notes.iter().zip(misses).enumerate().take(cols) {
-            match m.first() {
-                None => staff.push(StaffNote { midi: n, state: State::Played, caption: note_name(n), col }),
-                Some(&w) => {
-                    staff.push(StaffNote { midi: n, state: State::Missed, caption: note_name(n), col });
-                    staff.push(StaffNote { midi: w, state: State::Wrong, caption: String::new(), col });
+        // the whole run, wrapped onto further staves when the window is too narrow for one
+        let steps: Vec<(u8, &Vec<u8>)> = notes.iter().copied().zip(misses).collect();
+        for row in steps.chunks(cols) {
+            let mut staff = Vec::new();
+            for (col, &(n, m)) in row.iter().enumerate() {
+                match m.first() {
+                    None => staff.push(StaffNote { midi: n, state: State::Played, caption: note_name(n), col }),
+                    Some(&w) => {
+                        staff.push(StaffNote { midi: n, state: State::Missed, caption: note_name(n), col });
+                        staff.push(StaffNote { midi: w, state: State::Wrong, caption: String::new(), col });
+                    }
                 }
             }
+            notation::draw(ui, &staff, &lay, bass);
         }
-        notation::draw(ui, &staff, &lay, bass);
         if misses.iter().any(|m| !m.is_empty()) {
             ui.weak("Orange name: missed on the first press. The crossed note beside it is what was played.");
         }

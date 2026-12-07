@@ -29,13 +29,15 @@ pub fn week<'a>(attempts: impl Iterator<Item = &'a Attempt>, now_ms: u64) -> Wee
     let mut sessions = BTreeSet::new();
     let mut missed: BTreeMap<u8, u32> = BTreeMap::new();
     // Only the first press of each step counts as a miss. Steps only go up
-    // within a run, so a step lower than the last one starts a new run.
+    // within a run, so a step lower than the last one starts a new run; so does
+    // a press with no gap before it (a run's first press), which also catches a
+    // restart while still on step 0.
     let mut last_step: BTreeMap<u64, usize> = BTreeMap::new();
     let mut seen: BTreeSet<(u64, usize)> = BTreeSet::new();
     for a in attempts.filter(|a| a.ts_ms >= from && a.ts_ms <= now_ms) {
         sessions.insert(a.session);
         ms += a.dt_ms.unwrap_or(0).min(MAX_GAP_MS);
-        if last_step.get(&a.session).is_some_and(|&prev| a.step < prev) {
+        if a.dt_ms.is_none() || last_step.get(&a.session).is_some_and(|&prev| a.step < prev) {
             seen.retain(|&(s, _)| s != a.session);
         }
         last_step.insert(a.session, a.step);
