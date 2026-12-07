@@ -334,6 +334,9 @@ pub enum Change {
     Moved { from: Option<String>, to: String },
     /// sound stopped and no device could be opened
     Lost(String),
+    /// the stream was reopened on the same device: anything sent to the old
+    /// stream (held notes, metronome clicks) is gone
+    Restarted,
 }
 
 /// The audio stream plus the logic that keeps it on the default device.
@@ -356,12 +359,14 @@ impl Output {
         let now = Instant::now();
         let broken = matches!(&self.audio, Ok(a) if a.broken.load(Ordering::Relaxed));
         let due = now.duration_since(self.last_check) >= CHECK_EVERY;
-        if !broken && !due {
+        let retry_ok = now.duration_since(self.last_try) >= RETRY_EVERY;
+        // a broken stream that was just reopened waits for the regular check,
+        // rather than asking the system for its devices on every frame
+        if !(broken && retry_ok) && !due {
             return None;
         }
         self.last_check = now;
         let want = default_id();
-        let retry_ok = now.duration_since(self.last_try) >= RETRY_EVERY;
         let reopen = match &self.audio {
             // a new default device: switch at once; same device but broken: retry, rate-limited
             Ok(a) => want != a.id || (broken && retry_ok),
@@ -379,7 +384,7 @@ impl Output {
             Ok(a) if from.as_deref() != Some(a.info.device.as_str()) => {
                 Some(Change::Moved { from, to: a.info.device.clone() })
             }
-            Ok(_) => None,
+            Ok(_) => Some(Change::Restarted),
             Err(e) if from.is_some() => Some(Change::Lost(e.clone())),
             Err(_) => None,
         }
@@ -508,7 +513,7 @@ mod tests {
         let t0 = Instant::now();
         let mut buf = vec![0.0; 480];
         let mut peak = 0f32;
-        // 20 buffers of 10 ms = 200 ms, enough for clicks at 0, 100 and 200 ms
+        // 21 buffers of 10 ms = 210 ms, enough for clicks at 0, 100 and 200 ms
         for k in 0..21 {
             s.render_at(&mut buf, t0 + Duration::from_millis(10 * k));
             peak = peak.max(buf.iter().fold(0f32, |m, v| m.max(v.abs())));

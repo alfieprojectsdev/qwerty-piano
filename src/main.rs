@@ -206,6 +206,19 @@ impl App {
     fn device_changed(&mut self, change: Change) {
         // the new stream has no voices; forget keys held on the old one
         self.release_all();
+        if let Change::Restarted = change {
+            // same device, but the new stream never got the clicks: a running
+            // check would wait for them forever
+            if self.check.as_ref().is_some_and(|c| c.result.is_none()) {
+                self.close_check();
+                self.notice = Some(Notice {
+                    text: "The sound restarted, so the delay check stopped. Press F2 to run it again.".into(),
+                    error: false,
+                    offer_check: false,
+                });
+            }
+            return;
+        }
         if self.check.take().is_some() {
             self.send(NoteEvent::StopClicks);
         }
@@ -227,6 +240,7 @@ impl App {
                 error: true,
                 offer_check: false,
             },
+            Change::Restarted => unreachable!("handled above"),
         });
     }
 
@@ -241,6 +255,8 @@ impl App {
             return;
         };
         self.release_all();
+        // the time spent in the check is not thinking time before the next lesson note
+        self.last_press = None;
         if let Ok(a) = &self.out.audio {
             // drop click times left over from an earlier check
             while a.beats.try_recv().is_ok() {}
@@ -306,6 +322,7 @@ impl App {
 
     fn check_window(&mut self, ctx: &egui::Context) {
         let Some(c) = &self.check else { return };
+        let finished = c.result.is_some();
         let now = Instant::now();
         let mut close = false;
         let mut again = false;
@@ -364,7 +381,9 @@ impl App {
                 }
             }
         });
-        if resp.should_close() || close {
+        // while the clicks play, a stray mouse click on the backdrop must not
+        // throw the check away (Esc still stops it, through `check_input`)
+        if close || (finished && resp.should_close()) {
             self.close_check();
         } else if again {
             self.start_check();
