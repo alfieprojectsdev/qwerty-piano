@@ -53,8 +53,10 @@ pub enum State {
     Upcoming,
     /// a wrongly played note shown as a ghost next to the current one
     Wrong,
-    /// free-play history
+    /// free-play history, and right-first-time notes on the Results screen
     Played,
+    /// Results screen: a note missed on the first press (orange caption)
+    Missed,
 }
 
 pub struct StaffNote {
@@ -162,7 +164,7 @@ pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
         let color = match n.state {
             State::Done => theme::DONE,
             State::Current => theme::ACCENT,
-            State::Upcoming | State::Played => ink,
+            State::Upcoming | State::Played | State::Missed => ink,
             State::Wrong => theme::WRONG,
         };
         let scale = if n.state == State::Current { 1.5 } else { 1.0 };
@@ -211,7 +213,11 @@ pub fn draw(ui: &mut egui::Ui, notes: &[StaffNote], lay: &Layout, bass: bool) {
                 Align2::CENTER_BOTTOM,
                 &n.caption,
                 FontId::proportional(if n.state == State::Current { 18.0 } else { 16.0 }),
-                if n.state == State::Current { theme::ACCENT } else { Color32::from_gray(45) },
+                match n.state {
+                    State::Current => theme::ACCENT,
+                    State::Missed => theme::WRONG_INK,
+                    _ => Color32::from_gray(45),
+                },
             );
         }
     }

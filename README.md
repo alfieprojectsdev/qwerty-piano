@@ -37,6 +37,11 @@ The QWERTY picture outlasts the piano picture because the computer keyboard is t
 
 Each lesson remembers its level. Finishing a run at >= 90% accuracy drops one layer of aids; under 70% brings one back (thresholds are a first guess). A lesson not played for 7 days or more starts one level lower, once per break, and says so. The dropdown overrides the level for the current run; such a run is recorded but doesn't change the earned level. Enter restarts a lesson.
 
+## Results screen
+After a run: a one-line verdict ("13 of 15 right first time."), what changes next time, the run drawn on the staff with each miss in orange and the note actually played crossed beside it, then Repeat (Enter) and Done for today (Esc, back to free play). Escape does nothing during a run. A "This week" box shows minutes practised (gaps over 10 s count as 10 s) and sessions over the last 7 days against the plan's ~2 hours a week, and the 3 notes most often missed on the first press (`src/stats.rs`, read from `attempts.jsonl`).
+
+Accuracy now counts only the first press of each note, for both the verdict and the level rule (UX doc): three misses on one note cost that one note, not three.
+
 ## Peek and sustain
 Holding Shift shows the layer of aids most recently hidden (at Reading, the note names and the lit target come back). A step where Shift was held is logged with `peeked: true`, and a run with any peek can't raise the level (it can still lower it), so peeking never hides a gap in reading. Holding Space is the sustain pedal: released keys keep ringing until Space goes up.
 
