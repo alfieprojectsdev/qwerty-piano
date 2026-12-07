@@ -1,5 +1,6 @@
 //! Picture of the computer keyboard, coloured by which piano key each
-//! physical key plays. Used at the most scaffolded level.
+//! physical key plays. Shown up to the Reading level; note names on the keys
+//! only up to Assisted.
 
 use eframe::egui::{self, Align2, Color32, FontId, Key, Pos2, Rect, Sense, Vec2};
 
@@ -46,7 +47,7 @@ pub fn unit_for(width: f32, height: f32) -> f32 {
     (height / ROW_H.iter().sum::<f32>()).clamp(MIN_UNIT, 64.0).min(width / UNITS_WIDE)
 }
 
-pub fn draw(ui: &mut egui::Ui, base: u8, unit: f32, look: &dyn Fn(Key, Option<u8>) -> KeyLook) {
+pub fn draw(ui: &mut egui::Ui, base: u8, unit: f32, names: bool, look: &dyn Fn(Key, Option<u8>) -> KeyLook) {
     let size = Vec2::new(unit * UNITS_WIDE, height_for(unit));
     let (outer, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size.y), Sense::hover());
     let rect = Rect::from_center_size(outer.center(), size);
@@ -54,7 +55,7 @@ pub fn draw(ui: &mut egui::Ui, base: u8, unit: f32, look: &dyn Fn(Key, Option<u8
     let letter = FontId::proportional((unit * 0.4).clamp(11.0, 24.0));
     let small = FontId::proportional((unit * 0.3).clamp(9.0, 18.0));
     // very small keys (narrow window, big zoom): letter only, so text never overlaps
-    let show_names = unit >= 34.0;
+    let show_names = names && unit >= 34.0;
     let mut y = rect.top();
     for (row, (indent, row_keys)) in ROWS.iter().enumerate() {
         let h = ROW_H[row] * unit;
