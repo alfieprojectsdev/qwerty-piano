@@ -4,8 +4,8 @@
 //! entry; Tab opens the panel.
 
 use crate::lessons::{
-    BASS_AND_MELODY, CHORDS_OF_C, C_MAJOR_SCALE, F_MAJOR_SCALE, INTERVAL_NUMBERS, INVERSIONS, KEY_SIGNATURES, NOTE_NAMES,
-    OCTAVES, ODE_TO_JOY, PATTERNS, STEPS, TONIC_DOMINANT, TWELVE_NOTES,
+    BASS_AND_MELODY, CHORDS_OF_C, C_MAJOR_SCALE, F_MAJOR_SCALE, G_MAJOR_SCALE, INTERVAL_NUMBERS, INTERVAL_QUALITY, INVERSIONS,
+    KEY_SIGNATURES, NOTE_NAMES, OCTAVES, ODE_TO_JOY, PATTERNS, STEPS, TONIC_DOMINANT, TREBLE_STAFF, TWELVE_NOTES,
 };
 
 pub struct Term {
@@ -143,7 +143,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 3 half steps, like D to F. A 3rd that sounds a little dark.",
         why: "3rds come in two sizes; 'minor' just means the smaller one.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[62, 65],
     },
     Term {
@@ -159,7 +159,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 5 half steps, like C to F.",
         why: "4ths, 5ths and octaves are called perfect because medieval musicians heard them as the purest-sounding pairs.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[60, 65],
     },
     Term {
@@ -167,7 +167,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 6 half steps (three whole steps), like F to B. It sounds tense and unsettled.",
         why: "It splits the octave exactly in half. Its tension makes music want to move on, which composers use on purpose.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[65, 71],
     },
     Term {
@@ -175,7 +175,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 7 half steps, like C to G. Open and stable.",
         why: "After the octave it's the simplest-sounding pair: the top note vibrates 3 times for every 2 of the bottom one.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[60, 67],
     },
     Term {
@@ -215,15 +215,15 @@ pub const TERMS: &[Term] = &[
         aliases: &["sharps", "#"],
         plain: "The sign # after a letter: one half step higher. C# is the black key just right of C.",
         why: "The sign grew out of a square-shaped letter b that medieval scribes used to mark a changed note.",
-        lesson: None,
+        lesson: taught(&G_MAJOR_SCALE),
         example: &[60, 61],
     },
     Term {
         word: "staff",
         aliases: &["staffs", "staves"],
         plain: "The 5 lines music is written on. Each line and each space between lines is one white-key note; higher on the staff means higher pitch.",
-        why: "Lines spaced a 3rd apart go back to the monk Guido of Arezzo, around the year 1000. Five lines became standard by the 1600s.",
-        lesson: None,
+        why: "Lines spaced a 3rd apart go back to the monk Guido of Arezzo, around 1025. Five lines became standard by the 1600s.",
+        lesson: taught(&TREBLE_STAFF),
         example: &[],
     },
     Term {
@@ -231,7 +231,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["G clef"],
         plain: "The curly sign at the start of the upper staff. It marks the line its curl wraps around as G4.",
         why: "It began as a fancy letter G written on that line, so readers knew which line was G.",
-        lesson: None,
+        lesson: taught(&TREBLE_STAFF),
         example: &[67],
     },
     Term {
@@ -263,7 +263,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["ledger lines"],
         plain: "A short extra line for a note above or below the 5 staff lines. Middle C sits on one.",
         why: "Short lines keep the staff to 5 lines; adding more full lines would make it hard to tell them apart at a glance.",
-        lesson: None,
+        lesson: taught(&TREBLE_STAFF),
         example: &[60],
     },
     Term {

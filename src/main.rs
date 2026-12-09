@@ -243,7 +243,15 @@ impl App {
         let store = Store::open(progress::data_dir());
         // same range as egui's own Ctrl +/- zoom, so a saved size is restored as-is
         ctx.set_zoom_factor(store.settings.zoom.clamp(0.2, 5.0));
-        let lesson_idx = store.settings.last_lesson.as_deref().map(lessons::index_of).unwrap_or(0);
+        // before the picker existed, the C major scale was the only lesson: reopen it
+        // for anyone who already practised it rather than jumping back to the start
+        let lesson_idx = match store.settings.last_lesson.as_deref() {
+            Some(t) => lessons::index_of(t),
+            None if store.progress.lessons.contains_key(lessons::C_MAJOR_SCALE.title) => {
+                lessons::index_of(lessons::C_MAJOR_SCALE.title)
+            }
+            None => 0,
+        };
         let waker = {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint()) as audio::Waker

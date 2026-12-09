@@ -154,7 +154,7 @@ pub const STEPS: LessonDef = LessonDef {
         "A whole step is 2 half steps, so it skips one key.",
         "Most white keys have a black key between them, so white to white is usually a whole step.",
         "E to F and B to C have no black key between them: they are half steps.",
-        "Here that's D to F and J to K. The silent R and I keys mark the spots.",
+        "Here those are keys D and F, and J and K. The silent R and I keys mark the spots.",
         "Play each pair. The hint line says whether it's a half step or a whole step.",
     ],
     why: "Why E-F and B-C are different: the 7 white notes came first, and their gaps were uneven, 5 wide and 2 narrow. \
@@ -256,7 +256,7 @@ pub const G_MAJOR_SCALE: LessonDef = LessonDef {
         "Shifting mid-tune is a skill of its own on this keyboard, so it gets practice here.",
     ],
     why: "Why only one note changes: G major has the same notes as C major except F, which becomes F#. \
-          Starting a major scale 5 white keys higher always changes exactly one note. That neat fact is how \
+          Starting a major scale a 5th higher always changes exactly one note. That neat fact is how \
           all the keys are organised, which the next lessons use.",
     notes: &[G4, A4, B4, C5, D5, E5, FS5, G5, FS5, E5, D5, C5, B4, A4, G4],
 };
@@ -317,7 +317,7 @@ pub const KEY_SIGNATURES: LessonDef = LessonDef {
         "This app shows each sharp beside its note for now, and shows flats as sharps.",
     ],
     why: "Why key signatures: writing the same sharp on every F would clutter the page, so it's printed once per line. \
-          Why sharps and flats pile up one at a time: moving a key up 5 white keys changes exactly one note, so G has 1 sharp, \
+          Why sharps and flats pile up one at a time: moving a key up a 5th changes exactly one note, so G has 1 sharp, \
           D has 2, and so on through all 12 keys and back to C. Musicians from the late 1600s drew that as a circle, \
           the circle of fifths.",
     notes: &ODE_4_KEYS,
@@ -375,7 +375,7 @@ pub const INVERSIONS: LessonDef = LessonDef {
         "C E G is root position. E G C is the first inversion, G C E the second.",
         "Same three notes, same chord name, different order from low to high.",
         "First, I IV V I in root position: the hand jumps for every chord.",
-        "Then the same chords using the nearest inversion: each note moves a step or stays.",
+        "Then the same chords using near inversions: each note stays or moves only a little.",
         "Each line of notes through the chords is called a voice. Small moves are good voice leading.",
     ],
     why: "Why inversions: singers find small steps easier than leaps, so choir composers moved each voice as little as \
