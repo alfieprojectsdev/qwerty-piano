@@ -138,11 +138,13 @@ pub struct Settings {
     pub zoom: f32,
     /// Sound delay per output device name, from the delay check (F2)
     pub delay_ms: BTreeMap<String, f32>,
+    /// title of the lesson picked last, so the app opens on it
+    pub last_lesson: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { zoom: 1.0, delay_ms: BTreeMap::new() }
+        Settings { zoom: 1.0, delay_ms: BTreeMap::new(), last_lesson: None }
     }
 }
 

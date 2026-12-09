@@ -7,6 +7,7 @@ mod glossary;
 mod keymap;
 mod keys;
 mod lesson;
+mod lessons;
 mod notation;
 mod piano_view;
 mod progress;
@@ -25,7 +26,8 @@ use aids::{aids, WrongSays, LEVEL_NAMES};
 use audio::{Change, NoteEvent, Output};
 use keymap::{labels_for, note_name, offset_for, DEFAULT_BASE, MAX_BASE, MIN_BASE, SPAN};
 use keys::KeyLook;
-use lesson::{Lesson, Outcome, C_MAJOR_SCALE};
+use lesson::{Lesson, Outcome};
+use lessons::LESSONS;
 use notation::{State, StaffNote};
 use progress::{now_ms, Attempt, Store};
 use theme::Mark;
@@ -91,6 +93,8 @@ struct App {
     /// while holding don't leave stuck notes)
     held: HashMap<Key, u8>,
     mode: Mode,
+    /// index into `LESSONS` of the lesson picked last
+    lesson_idx: usize,
     lesson: Lesson,
     feedback: Feedback,
     flashes: Vec<(u8, Mark, Instant)>,
@@ -239,6 +243,7 @@ impl App {
         let store = Store::open(progress::data_dir());
         // same range as egui's own Ctrl +/- zoom, so a saved size is restored as-is
         ctx.set_zoom_factor(store.settings.zoom.clamp(0.2, 5.0));
+        let lesson_idx = store.settings.last_lesson.as_deref().map(lessons::index_of).unwrap_or(0);
         let waker = {
             let ctx = ctx.clone();
             Arc::new(move || ctx.request_repaint()) as audio::Waker
@@ -250,7 +255,8 @@ impl App {
             base: DEFAULT_BASE,
             held: HashMap::new(),
             mode: Mode::FreePlay,
-            lesson: Lesson::new(&C_MAJOR_SCALE),
+            lesson_idx,
+            lesson: Lesson::new(LESSONS[lesson_idx]),
             feedback: Feedback::default(),
             flashes: Vec::new(),
             last_notes: Vec::new(),
@@ -648,10 +654,16 @@ impl App {
 
     fn start_lesson(&mut self) {
         self.release_all();
-        let restarting = self.mode == Mode::Lesson;
+        let def = LESSONS[self.lesson_idx];
+        // the same lesson again; picking another one counts as a fresh start
+        let restarting = self.mode == Mode::Lesson && self.lesson.def.title == def.title;
         self.mode = Mode::Lesson;
-        self.lesson = Lesson::new(&C_MAJOR_SCALE);
-        let title = self.lesson.def.title;
+        self.lesson = Lesson::new(def);
+        let title = def.title;
+        if self.store.settings.last_lesson.as_deref() != Some(title) {
+            self.store.settings.last_lesson = Some(title.to_string());
+            self.store.save_settings();
+        }
         self.picked_by_hand = false;
         self.peeked_step = false;
         self.peek_steps = 0;
@@ -695,7 +707,28 @@ impl App {
             if ui.selectable_label(self.mode == Mode::FreePlay, "Free play").clicked() {
                 self.leave_results();
             }
-            if ui.selectable_label(self.mode == Mode::Lesson, "Lesson: C major scale").clicked() {
+            if ui.selectable_label(self.mode == Mode::Lesson, "Lesson").clicked() {
+                self.start_lesson();
+            }
+            // any lesson, in any order: nothing is locked
+            let cur = LESSONS[self.lesson_idx];
+            let mut picked = None;
+            egui::ComboBox::from_id_salt("lesson")
+                .selected_text(format!("{} {}", cur.id, cur.title))
+                .height(f32::INFINITY)
+                .show_ui(ui, |ui| {
+                    for (i, d) in LESSONS.iter().enumerate() {
+                        let runs = self.store.progress.lessons.get(d.title).map_or(0, |p| p.runs);
+                        let done = if runs > 0 { format!("  ({})", plural(runs, "run", "runs")) } else { String::new() };
+                        if ui.selectable_label(i == self.lesson_idx, format!("{} {}{done}", d.id, d.title)).clicked() {
+                            picked = Some(i);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Pick any lesson. They follow the lesson plan's order, but none is locked.");
+            if let Some(i) = picked {
+                self.lesson_idx = i;
                 self.start_lesson();
             }
             ui.separator();
@@ -861,6 +894,7 @@ impl App {
         let Some(r) = &self.results else { return };
         let mut again = false;
         let mut done = false;
+        let mut next = false;
         ui.add_space(4.0);
         ui.label(egui::RichText::new(&r.verdict).size(26.0).strong());
         ui.label(egui::RichText::new(&r.level).size(19.0));
@@ -903,6 +937,9 @@ impl App {
         ui.horizontal(|ui| {
             again = ui.button(egui::RichText::new("Repeat (Enter)").size(18.0)).clicked();
             done = ui.button(egui::RichText::new("Done for today (Esc)").size(18.0)).clicked();
+            if let Some(n) = LESSONS.get(self.lesson_idx + 1) {
+                next = ui.button(egui::RichText::new(format!("Next: {} {}", n.id, n.title)).size(18.0)).clicked();
+            }
         });
         ui.add_space(GAP);
 
@@ -935,6 +972,9 @@ impl App {
             }
         });
         if again {
+            self.start_lesson();
+        } else if next {
+            self.lesson_idx += 1;
             self.start_lesson();
         } else if done {
             self.leave_results();
