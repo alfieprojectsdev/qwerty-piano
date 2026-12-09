@@ -3,7 +3,10 @@
 //! text and hints are found automatically and can be clicked to open their
 //! entry; Tab opens the panel.
 
-use crate::lesson::C_MAJOR_SCALE;
+use crate::lessons::{
+    BASS_AND_MELODY, CHORDS_OF_C, C_MAJOR_SCALE, F_MAJOR_SCALE, G_MAJOR_SCALE, INTERVAL_NUMBERS, INTERVAL_QUALITY, INVERSIONS,
+    KEY_SIGNATURES, NOTE_NAMES, OCTAVES, ODE_TO_JOY, PATTERNS, STEPS, TONIC_DOMINANT, TREBLE_STAFF, TWELVE_NOTES,
+};
 
 pub struct Term {
     pub word: &'static str,
@@ -18,6 +21,9 @@ pub struct Term {
 }
 
 const SCALE: Option<&str> = Some(C_MAJOR_SCALE.title);
+const fn taught(d: &crate::lesson::LessonDef) -> Option<&'static str> {
+    Some(d.title)
+}
 
 pub const TERMS: &[Term] = &[
     Term {
@@ -25,7 +31,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["notes"],
         plain: "One sound with one pitch. Each piano key plays one note, and so does each lit key on the QWERTY picture.",
         why: "On paper a note is also the oval written on the staff, so the word means both the sound and its symbol.",
-        lesson: SCALE,
+        lesson: taught(&OCTAVES),
         example: &[60],
     },
     Term {
@@ -33,7 +39,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "How high or low a sound is. It's set by how fast the sound vibrates: faster is higher.",
         why: "Since 1939 most of the world tunes A4 to 440 vibrations a second, so instruments from different places play together.",
-        lesson: SCALE,
+        lesson: taught(&OCTAVES),
         example: &[60, 72],
     },
     Term {
@@ -41,7 +47,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["note names"],
         plain: "A letter A to G, sometimes with # (sharp), plus a number for the octave. C4 is the C in octave 4.",
         why: "Only 7 letters are needed because the pattern repeats every octave. The number goes up at each C, so B3 sits right below C4.",
-        lesson: None,
+        lesson: taught(&NOTE_NAMES),
         example: &[59, 60],
     },
     Term {
@@ -49,7 +55,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "C4, the C nearest the middle of a piano. In this app the A key plays it at the start.",
         why: "It sits between the treble and bass staffs on its own short line, which makes it a handy landmark for both hands.",
-        lesson: None,
+        lesson: taught(&NOTE_NAMES),
         example: &[60],
     },
     Term {
@@ -57,7 +63,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["piano keys"],
         plain: "One key on a piano keyboard. The app's piano picture shows which computer key plays which piano key.",
         why: "A piano has 88 keys. The app shows about one and a half octaves, the part the home row can reach.",
-        lesson: SCALE,
+        lesson: taught(&OCTAVES),
         example: &[],
     },
     Term {
@@ -65,7 +71,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["white keys", "white piano keys"],
         plain: "The long keys. They play the 7 plain notes, A B C D E F G, over and over.",
         why: "Keyboards started with only these 7 notes; the black keys were added later for the notes in between.",
-        lesson: SCALE,
+        lesson: taught(&TWELVE_NOTES),
         example: &[60, 62, 64, 65, 67, 69, 71],
     },
     Term {
@@ -73,7 +79,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["black keys"],
         plain: "The short raised keys, in groups of 2 and 3. Each plays the note between two white keys.",
         why: "The 2-and-3 grouping lets you find any note by feel; C is always just left of a group of 2.",
-        lesson: SCALE,
+        lesson: taught(&TWELVE_NOTES),
         example: &[61, 63, 66, 68, 70],
     },
     Term {
@@ -81,7 +87,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["half steps"],
         plain: "The smallest step: from one piano key to the very next one, black or white. Also called a semitone.",
         why: "Western music splits each octave into 12 equal half steps. That number fits the most pleasant-sounding pairs of notes closely.",
-        lesson: SCALE,
+        lesson: taught(&STEPS),
         example: &[64, 65],
     },
     Term {
@@ -89,7 +95,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["whole steps"],
         plain: "Two half steps: it skips one piano key. Also called a tone.",
         why: "Most steps in a scale are whole steps; the two half steps are what give each scale its character.",
-        lesson: SCALE,
+        lesson: taught(&STEPS),
         example: &[60, 62],
     },
     Term {
@@ -121,7 +127,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["octaves"],
         plain: "The distance from one note to the next note with the same letter, 12 half steps up or down. They sound like a higher and lower copy of each other.",
         why: "From the Latin for eighth: it's the 8th note of a scale, counting the first. The higher note vibrates exactly twice as fast.",
-        lesson: None,
+        lesson: taught(&OCTAVES),
         example: &[60, 72],
     },
     Term {
@@ -129,7 +135,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["intervals"],
         plain: "The distance between two notes. It's named by counting letter names, both ends included: C to E is a 3rd (C, D, E).",
         why: "Counting both ends is an old habit from Latin, the same way a week is 'eight days' in French. It stuck in music.",
-        lesson: None,
+        lesson: taught(&INTERVAL_NUMBERS),
         example: &[60, 64],
     },
     Term {
@@ -137,7 +143,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 3 half steps, like D to F. A 3rd that sounds a little dark.",
         why: "3rds come in two sizes; 'minor' just means the smaller one.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[62, 65],
     },
     Term {
@@ -153,7 +159,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 5 half steps, like C to F.",
         why: "4ths, 5ths and octaves are called perfect because medieval musicians heard them as the purest-sounding pairs.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[60, 65],
     },
     Term {
@@ -161,7 +167,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 6 half steps (three whole steps), like F to B. It sounds tense and unsettled.",
         why: "It splits the octave exactly in half. Its tension makes music want to move on, which composers use on purpose.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[65, 71],
     },
     Term {
@@ -169,7 +175,7 @@ pub const TERMS: &[Term] = &[
         aliases: &[],
         plain: "An interval of 7 half steps, like C to G. Open and stable.",
         why: "After the octave it's the simplest-sounding pair: the top note vibrates 3 times for every 2 of the bottom one.",
-        lesson: None,
+        lesson: taught(&INTERVAL_QUALITY),
         example: &[60, 67],
     },
     Term {
@@ -209,15 +215,15 @@ pub const TERMS: &[Term] = &[
         aliases: &["sharps", "#"],
         plain: "The sign # after a letter: one half step higher. C# is the black key just right of C.",
         why: "The sign grew out of a square-shaped letter b that medieval scribes used to mark a changed note.",
-        lesson: None,
+        lesson: taught(&G_MAJOR_SCALE),
         example: &[60, 61],
     },
     Term {
         word: "staff",
         aliases: &["staffs", "staves"],
         plain: "The 5 lines music is written on. Each line and each space between lines is one white-key note; higher on the staff means higher pitch.",
-        why: "Lines spaced a 3rd apart go back to the monk Guido of Arezzo, around the year 1000. Five lines became standard by the 1600s.",
-        lesson: None,
+        why: "Lines spaced a 3rd apart go back to the monk Guido of Arezzo, around 1025. Five lines became standard by the 1600s.",
+        lesson: taught(&TREBLE_STAFF),
         example: &[],
     },
     Term {
@@ -225,7 +231,7 @@ pub const TERMS: &[Term] = &[
         aliases: &["G clef"],
         plain: "The curly sign at the start of the upper staff. It marks the line its curl wraps around as G4.",
         why: "It began as a fancy letter G written on that line, so readers knew which line was G.",
-        lesson: None,
+        lesson: taught(&TREBLE_STAFF),
         example: &[67],
     },
     Term {
@@ -257,8 +263,152 @@ pub const TERMS: &[Term] = &[
         aliases: &["ledger lines"],
         plain: "A short extra line for a note above or below the 5 staff lines. Middle C sits on one.",
         why: "Short lines keep the staff to 5 lines; adding more full lines would make it hard to tell them apart at a glance.",
-        lesson: None,
+        lesson: taught(&TREBLE_STAFF),
         example: &[60],
+    },
+    Term {
+        word: "melody",
+        aliases: &["melodies"],
+        plain: "A line of single notes, one after another, that you could sing or hum. The tune.",
+        why: "From the Greek for song. Most music has one melody on top and other parts supporting it.",
+        lesson: taught(&ODE_TO_JOY),
+        example: &[64, 64, 65, 67],
+    },
+    Term {
+        word: "bass note",
+        aliases: &["bass notes"],
+        plain: "The lowest note sounding at a moment. On piano it's usually played by the left hand.",
+        why: "The ear hears chords from the bottom up, so the bass note colours everything above it.",
+        lesson: taught(&BASS_AND_MELODY),
+        example: &[60],
+    },
+    Term {
+        word: "flat",
+        aliases: &["flats"],
+        plain: "The sign b after a letter: one half step lower. Bb is the black key just left of B.",
+        why: "Like the sharp, it grew out of a letter b; a round b marked B lowered in medieval music.",
+        lesson: taught(&F_MAJOR_SCALE),
+        example: &[71, 70],
+    },
+    Term {
+        word: "key signature",
+        aliases: &["key signatures"],
+        plain: "The sharps or flats printed once at the start of each line of music. They apply to those notes all the way through.",
+        why: "It saves writing the same sharp or flat on every note of the piece.",
+        lesson: taught(&KEY_SIGNATURES),
+        example: &[],
+    },
+    Term {
+        word: "scale degree",
+        aliases: &["scale degrees"],
+        plain: "A note's number in a scale, counting from the first note as 1. In C major, G is degree 5.",
+        why: "Numbers work the same in every key, so musicians can talk about a tune without naming its key.",
+        lesson: taught(&TONIC_DOMINANT),
+        example: &[60, 62, 64, 65, 67, 69, 71],
+    },
+    Term {
+        word: "tonic",
+        aliases: &[],
+        plain: "The home note of a key, scale degree 1. Music feels finished when it lands there.",
+        why: "From 'tone': the note the key is built on.",
+        lesson: taught(&TONIC_DOMINANT),
+        example: &[60],
+    },
+    Term {
+        word: "dominant",
+        aliases: &[],
+        plain: "Scale degree 5, like G in C major. It pulls strongly back toward the tonic.",
+        why: "In medieval chant the 5th above home was often the note sung most, the one that dominated.",
+        lesson: taught(&TONIC_DOMINANT),
+        example: &[67],
+    },
+    Term {
+        word: "chord",
+        aliases: &["chords"],
+        plain: "3 or more notes sounding together.",
+        why: "Chords give a melody its backing and mood; most piano music is a melody over chords.",
+        lesson: taught(&CHORDS_OF_C),
+        example: &[60, 64, 67],
+    },
+    Term {
+        word: "triad",
+        aliases: &["triads"],
+        plain: "The basic 3-note chord: a root, plus the notes a 3rd and a 5th above it, like C E G.",
+        why: "From the Latin for a group of three. Stacking 3rds blends well because the notes' vibrations line up in simple ratios.",
+        lesson: taught(&CHORDS_OF_C),
+        example: &[60, 64, 67],
+    },
+    Term {
+        word: "major chord",
+        aliases: &["major chords"],
+        plain: "A triad with a major 3rd at the bottom, like C E G. It sounds bright.",
+        why: "Partly physics, mostly habit: listeners raised on Western music hear it as bright.",
+        lesson: taught(&CHORDS_OF_C),
+        example: &[60, 64, 67],
+    },
+    Term {
+        word: "minor chord",
+        aliases: &["minor chords"],
+        plain: "A triad with a minor 3rd at the bottom, like A C E. It sounds darker.",
+        why: "Listeners from other musical traditions don't always hear it as sad; that link is largely learned.",
+        lesson: taught(&CHORDS_OF_C),
+        example: &[69, 72, 76],
+    },
+    Term {
+        word: "broken chord",
+        aliases: &["broken chords"],
+        plain: "A chord played one note at a time instead of all together.",
+        why: "It keeps sound going and needs only one key at a time, which suits this keyboard too.",
+        lesson: taught(&CHORDS_OF_C),
+        example: &[60, 64, 67],
+    },
+    Term {
+        word: "root",
+        aliases: &["roots"],
+        plain: "The note a chord is built on and named after: C in a C chord.",
+        why: "Like a plant's root, the chord grows up from it in 3rds.",
+        lesson: taught(&CHORDS_OF_C),
+        example: &[60],
+    },
+    Term {
+        word: "root position",
+        aliases: &[],
+        plain: "A chord with its root as the lowest note, like C E G.",
+        why: "It's the shape chords are first built in, so it's the reference for the others.",
+        lesson: taught(&INVERSIONS),
+        example: &[60, 64, 67],
+    },
+    Term {
+        word: "inversion",
+        aliases: &["inversions"],
+        plain: "A chord with a note other than the root at the bottom, like E G C.",
+        why: "It keeps the chord's name and sound but lets hands and voices move less between chords.",
+        lesson: taught(&INVERSIONS),
+        example: &[64, 67, 72],
+    },
+    Term {
+        word: "voice leading",
+        aliases: &[],
+        plain: "How each line of notes moves from one chord to the next. Good voice leading moves by small steps.",
+        why: "It comes from choir writing, where each singer carries one line and leaps are hard to sing.",
+        lesson: taught(&INVERSIONS),
+        example: &[],
+    },
+    Term {
+        word: "accompaniment",
+        aliases: &[],
+        plain: "The backing played under a melody, usually chords or chord patterns.",
+        why: "It supports the melody without competing with it, which is why it often sits lower.",
+        lesson: taught(&PATTERNS),
+        example: &[],
+    },
+    Term {
+        word: "Alberti bass",
+        aliases: &[],
+        plain: "A broken-chord pattern: low, high, middle, high, repeated. C G E G for a C chord.",
+        why: "Named after Domenico Alberti, an Italian composer of the early 1700s who used it constantly.",
+        lesson: taught(&PATTERNS),
+        example: &[60, 67, 64, 67],
     },
 ];
 
@@ -331,7 +481,7 @@ pub fn find(text: &str) -> Vec<(usize, usize, usize)> {
 mod tests {
     use super::*;
     use crate::keymap::interval_name;
-    use crate::lesson::LESSONS;
+    use crate::lessons::LESSONS;
 
     #[test]
     fn finds_longest_words_on_boundaries() {

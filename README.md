@@ -35,7 +35,7 @@ In the delay check, every key is a tap; Esc stops it, and once the result shows,
 
 ## Modes
 - **Free play**: shows each note you play on the staff and, at levels 1 and 2, the interval from the previous one.
-- **Lesson: C major scale**: play the blue key. A wrong note flashes orange with a cross, with words that depend on the level (below). The lesson notes open by themselves until the lesson has been finished once. A finished run goes to the Results screen.
+- **Lesson**: pick any lesson from the dropdown next to it (none is locked; the app reopens on the last one picked). Play the blue key. A wrong note flashes orange with a cross, with words that depend on the level (below). The lesson notes open by themselves until the lesson has been finished once. A finished run goes to the Results screen. The Results screen also offers the next lesson in order.
 
 The screen splits its height between the staff, the keyboard picture and the piano so all of them fit. If the window is too short, the piano picture is dropped first; if even the keyboard picture can't fit, the piano is shown alone when it fits. A one-line hint says what is hidden.
 
@@ -80,7 +80,7 @@ F2 (or the status bar button) runs the delay check: 12 clicks a second apart, ta
 Stored in `%APPDATA%\QwertyPiano` (Windows; `$XDG_DATA_HOME/qwerty-piano` or `~/.local/share/qwerty-piano` elsewhere):
 - `attempts.jsonl`: one line per key press in a lesson (time, session, lesson, level, step, target, played, correct, ms since previous press, sound device, its checked delay, whether Shift was held). Raw material for analytics and spaced repetition.
 - `progress.json`: per-lesson level, runs, best/last accuracy, last practice time, and when the level last dropped for a break.
-- `settings.json`: display zoom, and the checked delay per sound device.
+- `settings.json`: display zoom, the checked delay per sound device, and the lesson picked last.
 
 Files written before a field existed still load; missing fields get defaults.
 
@@ -93,7 +93,8 @@ Files written before a field existed still load; missing fields get defaults.
 | `src/aids.rs` | What each scaffolding level shows, and how a change is announced |
 | `src/progress.rs` | Practice data files, level rules, the 7-day decay |
 | `src/stats.rs` | This week's minutes, sessions and most-missed notes |
-| `src/lesson.rs` | Lesson definitions (notes, notes text, "why" note) and scoring |
+| `src/lesson.rs` | Lesson format and scoring |
+| `src/lessons.rs` | The lessons, as data, numbered as in the lesson path doc. Lessons that need timing or keys pressed together aren't there yet |
 | `src/glossary.rs` | Glossary entries and finding them in text |
 | `src/keymap.rs` | QWERTY to piano mapping, note and interval names |
 | `src/notation.rs` | The staff: layout and drawing |

@@ -4,6 +4,9 @@ use crate::keymap::{interval_phrase, note_name};
 use std::time::{Duration, Instant};
 
 pub struct LessonDef {
+    /// number in the lesson path doc, shown in the lesson picker
+    pub id: &'static str,
+    /// also the key progress is saved under, so don't rename a lesson
     pub title: &'static str,
     /// One idea per line. Every music word is defined where it first appears.
     pub intro: &'static [&'static str],
@@ -11,29 +14,6 @@ pub struct LessonDef {
     pub why: &'static str,
     pub notes: &'static [u8],
 }
-
-pub const C_MAJOR_SCALE: LessonDef = LessonDef {
-    title: "C major scale (up and down)",
-    intro: &[
-        "A note is one sound with one pitch. Each piano key plays one note.",
-        "A scale is a set of notes played in order, one step at a time.",
-        "A half step is the smallest step: from one piano key to the very next one, black or white.",
-        "A whole step is 2 half steps, so it skips one piano key.",
-        "A major scale climbs whole, whole, half, whole, whole, whole, half.",
-        "C major follows that pattern using only white piano keys.",
-        "Play the blue key each time: A S D F G H J K, then back down.",
-        "Your left hand plays A S D F, which are C D E F.",
-        "Your right hand plays G H J K, which are G A B C.",
-    ],
-    why: "Why only white keys? Early keyboards had only the 7 plain notes, named A to G. \
-          Black keys were added later, bit by bit, for the notes in between. \
-          Starting on C happens to give the major pattern with no black keys at all.",
-    notes: &[60, 62, 64, 65, 67, 69, 71, 72, 71, 69, 67, 65, 64, 62, 60],
-};
-
-/// Every lesson, in teaching order.
-#[cfg_attr(not(test), allow(dead_code))]
-pub const LESSONS: &[&LessonDef] = &[&C_MAJOR_SCALE];
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -131,22 +111,7 @@ impl Lesson {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn scale_follows_major_pattern() {
-        let n = C_MAJOR_SCALE.notes;
-        let steps: Vec<i32> = n[..8].windows(2).map(|w| w[1] as i32 - w[0] as i32).collect();
-        assert_eq!(steps, vec![2, 2, 1, 2, 2, 2, 1]);
-    }
-
-    #[test]
-    fn intro_lines_are_short() {
-        // UX rule: one idea per line, sentences under ~20 words
-        for line in C_MAJOR_SCALE.intro {
-            assert!(line.split_whitespace().count() <= 20, "{line}");
-            assert!(!line.contains("(s)"), "{line}");
-        }
-    }
+    use crate::lessons::C_MAJOR_SCALE;
 
     #[test]
     fn only_the_first_press_of_a_step_counts() {
